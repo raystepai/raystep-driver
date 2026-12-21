@@ -1,0 +1,17 @@
+name: Checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: swift --version
+      - run: swift test
+      - run: swift build -c release
+      - run: python3 scripts/test_stdio.py "$(swift build -c release --show-bin-path)/raystep-driver"
+      - run: swift build --package-path Examples/FirstEdit

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="338" viewBox="0 0 1200 338" role="img" aria-labelledby="t d">
+  <title id="t">Raystep Driver</title>
+  <desc id="d">A local action on a selected Mac window followed by a verified field readback.</desc>
+  <defs>
+    <linearGradient id="ocean" x2="1" y2=".52">
+      <stop stop-color="#071632"/><stop offset=".56" stop-color="#0c265a"/><stop offset="1" stop-color="#174ec4"/>
+    </linearGradient>
+    <linearGradient id="wing" x2=".4" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#66e2ff"/>
+    </linearGradient>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.3" fill="#9ceaff" opacity=".26"/></pattern>
+    <clipPath id="edge"><rect width="1200" height="338" rx="24"/></clipPath>
+  </defs>
+  <g clip-path="url(#edge)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <rect width="1200" height="338" fill="url(#ocean)"/>
+    <rect x="610" width="590" height="338" fill="url(#grid)"/>
+    <g stroke="#87ecff" stroke-width="1.6" fill="none" opacity=".24">
+      <path d="M410 357Q810 304 834 114T1270 -25"/>
+      <path d="M470 357Q822 313 862 120T1270 2"/>
+      <path d="M536 357Q827 331 886 137T1270 39"/>
+      <path d="M597 357Q859 327 912 159T1270 72"/>
+    </g>
+    <g transform="translate(56 39) scale(.93)">
+      <path fill="url(#wing)" d="M9 55C18 34 32 20 49 27Q50 21 56 21L57 26L63 22L66 27Q80 22 92 33Q76 36 73 59Q62 53 55 54Q53 74 35 84Q51 69 43 54Q30 44 9 55Z"/>
+      <circle cx="52" cy="36" r="2.6" fill="#1445b2"/><circle cx="66" cy="36" r="2.6" fill="#1445b2"/>
+    </g>
+    <text x="62" y="198" font-size="73" letter-spacing="-3" font-weight="700" fill="#fff">Raystep Driver</text>
+    <text x="66" y="258" font-size="30" font-weight="400" fill="#c5e3ff">Mac controls with readback.</text>
+    <g transform="translate(703 52)">
+      <rect width="403" height="220" rx="21" y="12" fill="#03122d" opacity=".3"/>
+      <rect width="403" height="220" rx="21" fill="#f5f9ff"/>
+      <g fill="#abc1da"><circle cx="25" cy="23" r="6"/><circle cx="46" cy="23" r="6"/><circle cx="67" cy="23" r="6"/></g>
+      <path d="M0 45H403" stroke="#d0e0ef"/>
+      <text x="28" y="87" font-size="19" fill="#34507d" font-weight="600">Subject</text>
+      <rect x="27" y="103" width="348" height="60" rx="10" stroke="#2672ff" stroke-width="3" fill="#fff"/>
+      <text x="47" y="141" font-size="24" fill="#0b2355">Friday notes</text>
+      <path d="M189 116v33" stroke="#166af6" stroke-width="2"/>
+      <g transform="translate(201 181)">
+        <rect width="235" height="66" rx="17" fill="#09304b" stroke="#81ebde" stroke-width="2"/>
+        <path d="M25 34l8 8 16-19" stroke="#69f4cb" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        <text x="63" y="41" font-size="22" font-weight="600" fill="#cbfff1">Value verified</text>
+      </g>
+    </g>
+  </g>
+</svg>

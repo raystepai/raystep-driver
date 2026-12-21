@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'">
+<title>Raystep · Reverting form</title>
+<style>
+  body { font:18px/1.5 system-ui; color:#112750; max-width:32em; padding:3rem }
+  input,button { font: inherit; padding: .5em; margin: .25em 0 }
+  output { display: block; margin-top:1rem; font-weight:600 }
+</style>
+<h1>Reverting form</h1>
+<p>This local page clears the field after 300 ms. The driver should stop before pressing Save.</p>
+<label>Subject <input id="subject"></label>
+<button id="save">Save</button>
+<output id="result">Waiting for an edit</output>
+<script>
+  const field = document.querySelector("input")
+  const result = document.querySelector("output")
+  let saved = false
+  field.oninput = () => {
+    result.textContent = "Edit received"
+    setTimeout(() => {
+      field.value = ""
+      if (!saved) result.textContent = "Edit reverted. Save was never pressed."
+    }, 300)
+  }
+  document.querySelector("button").onclick = () => {
+    saved = true
+    result.textContent = "Failed. Save was pressed."
+  }
+</script>
