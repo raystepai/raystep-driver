@@ -155,10 +155,20 @@ def workflows(rows):
     }
     if not blocks or blocks != set(range(1, max(blocks) + 1)) or observed != expected or len(rows) != len(expected):
         raise ValueError("Missing, unexpected or duplicate workflow trial")
+    targets = {}
+    checks = ("first", "second", "clean", "verified")
+    for r in rows:
+        key = r["phase"], int(r["case"])
+        if not r["target"] or targets.setdefault(key, r["target"]) != r["target"]:
+            raise ValueError("Mismatched workflow targets")
+        if any(r[k] not in ("0", "1") for k in checks) or int(r["ms"]) < 0:
+            raise ValueError("Invalid workflow reading")
+        if r["phase"] == "train" and (int(r["actions"]) != 2 or any(r[k] != "1" for k in checks)):
+            raise ValueError("Incomplete demonstration")
     test = [r for r in rows if r["phase"] == "test"]
     matched = compare([
         dict(task=(int(r["block"]), int(r["case"])), driver=r["arm"], ms=int(r["ms"]),
-             passed=all(r[key] == "1" for key in ("first", "second", "clean", "verified")))
+             passed=all(r[key] == "1" for key in checks))
         for r in test
     ], WORKFLOW_ARMS)
     results = {}
@@ -214,6 +224,10 @@ def standalone_table(rows):
 
 if __name__ == "__main__":
     data = read(sys.argv[1] if len(sys.argv) > 1 else HERE / "results/standalone.csv")
+    if data and "phase" in data[0]:
+        for arm, totals in workflows(data).items():
+            print(arm, totals)
+        sys.exit(0)
     print("Standalone Chrome comparison")
     print(standalone_table(data))
     for mode in MODES:

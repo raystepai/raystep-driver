@@ -21,18 +21,23 @@ class TestScores(unittest.TestCase):
         from score import workflows
 
         rows = [
-            dict(arm=arm, case=str(i), block="1", phase="test", actions="3", hints="2",
+            dict(arm=arm, case=str(i), block="1", phase="test", actions="3", target=str(i),
+                 hints="2" if arm == "learn" else "0",
                  first="1", second="1", clean="1", verified="1", ms="1200")
             for arm in ("search", "script", "learn")
             for i in range(1, 9)
         ]
         rows[-1]["clean"] = "0"
-        training = [dict(rows[-2], phase="train", case=str(i), ms="300") for i in range(1, 7)]
+        training = [dict(rows[-2], phase="train", case=str(i), target=str(i), ms="300",
+                         actions="2", hints="0") for i in range(1, 7)]
         result = workflows(rows + training)
         self.assertEqual(result["learn"]["passed"], 7)
         self.assertEqual(result["learn"]["train_ms"], 1800)
         self.assertEqual(result["script"]["paired"], 7)
-        for bad in (rows, rows[:-1] + training, rows + training + training[:1]):
+        for bad in (rows, rows[:-1] + training, rows + training + training[:1],
+                    rows[:-1] + [dict(rows[-1], target="wrong")] + training,
+                    rows + training[:-1] + [dict(training[-1], verified="0")],
+                    rows + training[:-1] + [dict(training[-1], actions="0")]):
             with self.assertRaises(ValueError):
                 workflows(bad)
 

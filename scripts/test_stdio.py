@@ -20,7 +20,7 @@ with subprocess.Popen([binary, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.
     send("notifications/initialized", request_id=None)
     tools = send("tools/list")["result"]["tools"]
     assert {t["name"] for t in tools} == {"observe", "act", "stop"}
-    for args in ({"mode": "Drive"}, {"approve": True}, {"window": 1}):
+    for args in ({"mode": "Drive"}, {"approve": True}, {"window": 1}, {"seek": "Colour"}):
         assert send("tools/call", {"name": "observe", "arguments": args})["result"]["isError"]
     assert send("tools/call", {"name": "act", "arguments": {}})["result"]["isError"]
     assert "error" in send("unknown")
@@ -42,9 +42,11 @@ with subprocess.Popen([binary, "session"], stdin=subprocess.PIPE, stdout=subproc
 for command in ("session", "session-2"):
     with subprocess.Popen([binary, command], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True) as server:
-        for seek in (True, "", "x" * 129):
+        for seek in (True, "", "x" * 129, "   ", "\nColour", "Colour\t"):
             print(json.dumps({"tool": "observe", "seek": seek}), file=server.stdin, flush=True)
-            assert "error" in json.loads(server.stdout.readline())
+            error = json.loads(server.stdout.readline())["error"]
+            if command == "session-2":
+                assert "seek" in error
         print('{"tool":"stop"}', file=server.stdin, flush=True)
         assert json.loads(server.stdout.readline())["stopped"]
         server.stdin.close()

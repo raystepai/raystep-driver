@@ -224,7 +224,8 @@ public struct Permissions: Encodable {
           case .notSent: status = .notSent
           case .sent: break
           case .dispatched(_, let fresh, _):
-            if map != nil, control?.checked != nil || control?.expanded != nil {
+            if map != nil, step.plainClick || step.op == .press,
+              control?.checked != nil || control?.expanded != nil {
               beforeToggle = fresh
             }
           case .verified(let report):
@@ -241,8 +242,7 @@ public struct Permissions: Encodable {
           }
         })
       if status == .verified, let before = beforeToggle, let after = afterToggle,
-        let control, let index = before.controls.firstIndex(where: { $0.ref == control.ref }),
-        SharedDocument(before) == SharedDocument(after)
+        let control, let index = before.controls.firstIndex(where: { $0.ref == control.ref })
       {
         map?.verifiedToggle(at: index, from: before.mapItems, to: after.mapItems)
       }

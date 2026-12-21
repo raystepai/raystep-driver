@@ -72,9 +72,16 @@ private func write(_ response: Object) {
     case "observe":
       let field = args["seek"] as? String
       guard Set(args.keys).isSubset(of: learning ? ["image", "seek"] : ["image"]),
-        args["seek"] == nil || field.map({ (1...128).contains($0.count) }) == true,
+        args["seek"] == nil || field.map({
+          (1...128).contains($0.count) && !$0.trimmingCharacters(in: .whitespaces).isEmpty
+            && $0.rangeOfCharacter(from: .controlCharacters) == nil
+        }) == true,
         args["image"].map({ CFGetTypeID($0 as CFTypeRef) == CFBooleanGetTypeID() }) ?? true
-      else { throw Issue("Only an optional image boolean is accepted.") }
+      else {
+        throw Issue(learning
+          ? "Use an optional image boolean and an optional seek field name of 1–128 characters."
+          : "Only an optional image boolean is accepted.")
+      }
       if session == nil {
         let selected = try await DriverSession.selectWindow(learning: learning)
         guard !stopped, !Task.isCancelled else {

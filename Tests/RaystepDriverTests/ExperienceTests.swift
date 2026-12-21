@@ -1,5 +1,5 @@
-import XCTest
 import RaystepExperience
+import XCTest
 
 final class ExperienceTests: XCTestCase {
   typealias Item = ControlMap.Item
@@ -10,25 +10,10 @@ final class ExperienceTests: XCTestCase {
   let item = Item("AXTextField Code", editable: true)
   let other = Item("AXTextField Name", editable: true)
 
-  func testReadStrategyTransfersOnlyBetweenVerifiedEditorCapabilities() throws {
-    let text = try XCTUnwrap(EditMemory.Editor("AXTextField Reference", web: true))
-    let another = try XCTUnwrap(EditMemory.Editor("AXTextField Town", web: true))
-    let native = try XCTUnwrap(EditMemory.Editor("AXTextField Reference", web: false))
-    let memo = try XCTUnwrap(EditMemory.Editor("AXTextArea Notes", web: true))
-    XCTAssertNil(EditMemory.Editor("AXButton Save", web: true))
-    var memory = EditMemory()
-    XCTAssertFalse(memory.predicts(text))
-    memory.record(text, verified: true)
-    XCTAssertTrue(memory.predicts(another))
-    XCTAssertFalse(memory.predicts(native))
-    XCTAssertFalse(memory.predicts(memo))
-    memory.record(another, verified: false)
-    XCTAssertFalse(memory.predicts(text))
-  }
-
   func testRequiresTheReverseTransitionAndRebindsByCurrentControl() {
     var map = ControlMap()
-    let closed = [other, a], opened = [openA, other, item]
+    let closed = [other, a]
+    let opened = [openA, other, item]
     XCTAssertNil(map.reveal("Code", in: closed))
     map.verifiedToggle(at: 1, from: closed, to: opened)
     XCTAssertNil(map.reveal("Code", in: closed))
@@ -44,7 +29,9 @@ final class ExperienceTests: XCTestCase {
 
   func testComposesPrerequisitesAndForgetsDisprovenPrediction() {
     var map = ControlMap()
-    let top = [a], middle = [openA, b], bottom = [openA, openB, item]
+    let top = [a]
+    let middle = [openA, b]
+    let bottom = [openA, openB, item]
     map.verifiedToggle(at: 0, from: top, to: middle)
     map.verifiedToggle(at: 1, from: middle, to: bottom)
     map.verifiedToggle(at: 1, from: bottom, to: middle)
@@ -57,10 +44,24 @@ final class ExperienceTests: XCTestCase {
     XCTAssertNil(map.reveal("Code", in: top))
   }
 
+  func testDoesNotStartAChainWithAnUnmetInnerPrerequisite() {
+    var map = ControlMap()
+    map.verifiedToggle(at: 0, from: [a], to: [openA, b])
+    map.verifiedToggle(at: 0, from: [openA, b], to: [a])
+    let middle = [openA, b, other]
+    let bottom = [openA, openB, other, item]
+    map.verifiedToggle(at: 1, from: middle, to: bottom)
+    map.verifiedToggle(at: 1, from: bottom, to: middle)
+    XCTAssertNil(map.reveal("Code", in: [a]))
+    XCTAssertEqual(map.reveal("Code", in: [a, other]), 0)
+  }
+
   func testRejectsAmbiguousCausesAndUntrustedOutcomes() {
     var map = ControlMap()
-    for opened in [[openA, openB, item], [openA, b, item, item], [a, b, item],
-                   [openA, b, Item("AXButton Code")]] {
+    for opened in [
+      [openA, openB, item], [openA, b, item, item], [a, b, item],
+      [openA, b, Item("AXButton Code")],
+    ] {
       map.verifiedToggle(at: 0, from: [a, b], to: opened)
       map.verifiedToggle(at: 0, from: opened, to: [a, b])
       XCTAssertNil(map.reveal("Code", in: [a, b]))

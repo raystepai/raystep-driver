@@ -243,6 +243,7 @@ import AppKit
       }
       let after = try await t.currentState().0
       try checkTaskAccess()
+      if checkDisclosures { try validate(after) }
       guard current(fresh), fresh.identity == after.identity,
         let same = after.controls.first(where: { CFEqual(box.ref, $0.ref) }),
         box.label == same.label, box.rect == same.rect, let checked = same.checked ?? same.expanded,
