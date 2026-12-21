@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Raystep 2.0 experiment. One map per shared document. Learn reversible changes
@@ -34,6 +35,17 @@ public struct ControlMap {
     let toggled: Item
     let added: View
     var reversed = false
+
+    func applying(to current: View) -> View? {
+      guard reversed, let source = toggled.name,
+        start.allSatisfy({ current[$0.key] == $0.value }),
+        added.keys.allSatisfy({ current[$0] == nil })
+      else { return nil }
+      var next = current
+      next[source] = toggled
+      next.merge(added) { old, _ in old }
+      return next
+    }
   }
   private var rules: [Int: Rule] = [:]
   public init() {}
@@ -71,29 +83,39 @@ public struct ControlMap {
     }
   }
 
+  /// Only for a direct native press, after checking that the same element
+  /// changed state. A small layout shift needs the exact learned outcome.
+  public func confirmedReflow(
+    at index: Int, from before: [Item], to after: [Item], original: CGRect, current: CGRect
+  ) -> Bool {
+    guard original.size == current.size, original.intersects(current),
+      before.indices.contains(index), let source = before[index].name,
+      let rule = rules[source], let start = view(before), rule.start == start,
+      let end = view(after)
+    else { return false }
+    return rule.applying(to: start) == end
+  }
+
   /// Work backwards through confirmed prerequisites. Return just the next
   /// index in this observation. The caller still has to request and review it.
   public func reveal(_ title: String, in items: [Item]) -> Int? {
     guard var goal = Self.key(title), let now = view(items), now[goal] == nil else { return nil }
     var seen = Set<Int>()
-    var path = [(Int, Rule)]()
+    var path = [Rule]()
     while seen.insert(goal).inserted {
       let candidates = rules.filter { _, rule in
         guard rule.reversed, let child = rule.added[goal] else { return false }
         return path.isEmpty ? child.state == nil : child.state != nil
       }
       guard candidates.count == 1, let (source, rule) = candidates.first else { return nil }
-      path.append((source, rule))
+      path.append(rule)
       if now[source] != nil {
         // Check the whole predicted route before recommending even the first
         // step. An inner prerequisite may no longer be reachable.
         var predicted = now
-        for (key, step) in path.reversed() {
-          guard step.start.allSatisfy({ predicted[$0.key] == $0.value }),
-            step.added.keys.allSatisfy({ predicted[$0] == nil })
-          else { return nil }
-          predicted[key] = step.toggled
-          predicted.merge(step.added) { old, _ in old }
+        for step in path.reversed() {
+          guard let next = step.applying(to: predicted) else { return nil }
+          predicted = next
         }
         return items.firstIndex { $0.name == source }
       }

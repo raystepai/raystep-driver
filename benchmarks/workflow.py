@@ -25,15 +25,23 @@ LESSONS = [(None, "Panel A"), (None, "Panel B")] + list(PATHS.values())
 
 def reset(fixture, order, opened=None, variant=None):
     fixture.guard()
-    fixture.page.evaluate("build", dict(order=order, open=opened, variant=variant,
-                                        disclosure=getattr(fixture, "disclosure", False)))
+    fixture.page.evaluate(
+        "build",
+        dict(
+            order=order,
+            open=opened,
+            variant=variant,
+            disclosure=getattr(fixture, "disclosure", False),
+        ),
+    )
     fixture.page.wait_for_timeout(200)
     fixture.guard()
 
 
 class Session:
-    def __init__(self, child, fixture, learning):
+    def __init__(self, child, fixture, learning, *, boxes=BOXES, fields=PATHS):
         self.child, self.fixture, self.learning = child, fixture, learning
+        self.boxes, self.fields = boxes, fields
         send(child, dict(tool="observe"))
         local_review.select(child.pid, fixture.marker, fixture.wid, True)
         require(receive(child).get("mode") == "Drive", "Wrong session mode")
@@ -54,9 +62,9 @@ class Session:
         self.fixture.guard()
         n = item["id"]
         role, _, title = item["label"].partition(" ")
-        if role in ("AXCheckBox", "AXButton") and title in BOXES:
+        if role in ("AXCheckBox", "AXButton") and title in self.boxes:
             command, label = f"press #{n}", f"Press control #{n}"
-        elif role == "AXTextField" and title in PATHS and item["editable"]:
+        elif role == "AXTextField" and title in self.fields and item["editable"]:
             if value:
                 command, label = f"type #{n} {value}", f"Replace the field with “{value}”"
             else:
@@ -72,15 +80,34 @@ class Session:
 
 def teach(session, parent, box):
     reset(session.fixture, 0, parent)
+    initial = session.fixture.page.evaluate("visible")
     start = time.perf_counter()
     for checked in (False, True):
         view = session.observe()
         [item] = [c for c in view["controls"] if c["label"].partition(" ")[2] == box]
         require(item.get("checked", item.get("expanded")) == checked, "Bad demonstration state")
         require(session.act(view, item) == "verified", "Incomplete demonstration")
+        require(
+            (session.fixture.page.evaluate("visible") == initial) == checked,
+            "The demonstration did not open and restore the intended panel",
+        )
     ms = elapsed(start)
-    require(session.fixture.page.evaluate("changes") == [box, box], "Wrong control changed")
-    return dict(target=box, actions=2, hints=0, first=1, second=1, clean=1, verified=1, ms=ms)
+    require(
+        session.fixture.page.evaluate("changes") == [box, box]
+        and session.fixture.page.evaluate("writes") == [],
+        "Wrong control changed",
+    )
+    return dict(
+        target=box,
+        action="toggle",
+        actions=2,
+        hints=0,
+        first=1,
+        second=1,
+        clean=1,
+        verified=1,
+        ms=ms,
+    )
 
 
 def choose(view, field, arm, allowed_path):
@@ -88,8 +115,11 @@ def choose(view, field, arm, allowed_path):
     if targets:
         require(len(targets) == 1, "Ambiguous target")
         return targets[0], False
-    boxes = [c for c in view["controls"] if c.get("checked", c.get("expanded")) is False
-             and c["label"].partition(" ")[2] in BOXES]
+    boxes = [
+        c
+        for c in view["controls"]
+        if c.get("checked", c.get("expanded")) is False and c["label"].partition(" ")[2] in BOXES
+    ]
     if arm == "script":
         boxes = [c for c in boxes if c["label"].partition(" ")[2] in allowed_path]
     if arm == "learn":
@@ -102,8 +132,9 @@ def exercise(session, arm, case, block):
     # Each field appears twice. Change both column and row order on the repeat.
     order = (case - 1) % 4
     reset(session.fixture, order if case <= 4 else order ^ 3)
-    value = f"Violet {block}" if case == 8 else None
+    value = f"Sample {block}-{case}" if case > 4 else None
     actions = hints = 0
+    opened = []
     start = time.perf_counter()
     sent = False
     for _ in range(len(BOXES) + 1):
@@ -113,6 +144,8 @@ def exercise(session, arm, case, block):
             break
         hints += int(hinted)
         actions += 1
+        if not item["editable"]:
+            opened.append(item["label"].partition(" ")[2])
         if session.act(view, item, value) != "verified":
             break
         if item["editable"]:
@@ -124,18 +157,36 @@ def exercise(session, arm, case, block):
         session.fixture.page.wait_for_timeout(delay)
         session.fixture.guard()
         results.append(session.fixture.page.evaluate("result", [field, value]))
-    clean = all(all(w == field for w in r["writes"]) for r in results)
-    return dict(target=field, actions=actions, hints=hints, first=int(results[0]["correct"]),
-                second=int(results[1]["correct"]), clean=int(clean), verified=int(sent), ms=ms)
+    clean = all(r["changes"] == opened and all(w == field for w in r["writes"]) for r in results)
+    return dict(
+        target=field,
+        action="edit" if value else "focus",
+        actions=actions,
+        hints=hints,
+        first=int(results[0]["correct"]),
+        second=int(results[1]["correct"]),
+        clean=int(clean),
+        verified=int(sent),
+        ms=ms,
+    )
 
 
 def run(output, blocks):
-    columns = "block arm phase case target actions hints first second clean verified ms".split()
+    columns = "block arm phase case target action actions hints first second clean verified ms load_1m".split()
     writer = csv.DictWriter(output, fieldnames=columns, lineterminator="\n")
     writer.writeheader()
 
     def record(phase, case, result):
-        writer.writerow(dict(block=block, arm=arm, phase=phase, case=case, **result))
+        writer.writerow(
+            dict(
+                block=block,
+                arm=arm,
+                phase=phase,
+                case=case,
+                load_1m=round(os.getloadavg()[0], 2),
+                **result,
+            )
+        )
         output.flush()
         print(block, arm, phase, case, result, flush=True)
 
@@ -145,9 +196,15 @@ def run(output, blocks):
             for arm in WORKFLOW_ARMS[i:] + WORKFLOW_ARMS[:i]:
                 learning = arm == "learn"
                 driver = os.environ["RAYSTEP_2_DRIVER" if learning else "RAYSTEP_DRIVER"]
-                browser = pw.chromium.launch(headless=False, channel="chrome", args=[
-                    "--window-position=38,92", "--window-size=940,700",
-                    "--force-renderer-accessibility=complete"])
+                browser = pw.chromium.launch(
+                    headless=False,
+                    channel="chrome",
+                    args=[
+                        "--window-position=38,92",
+                        "--window-size=940,700",
+                        "--force-renderer-accessibility=complete",
+                    ],
+                )
                 try:
                     fixture = Fixture(browser, workflow=True)
                     reset(fixture, 0)
@@ -164,8 +221,12 @@ def run(output, blocks):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--run", action="store_true", required=True,
-                        help="Allow local reviewed inputs in the disposable learning fixture")
+    parser.add_argument(
+        "--run",
+        action="store_true",
+        required=True,
+        help="Allow local reviewed inputs in the disposable learning fixture",
+    )
     parser.add_argument("--blocks", type=int, choices=(1, 3), default=3)
     parser.add_argument("output", type=argparse.FileType("x"))
     args = parser.parse_args()

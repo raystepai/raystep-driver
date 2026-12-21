@@ -107,13 +107,19 @@ class Cua:
 
 class Fixture:
     def __init__(self, browser, *, workflow=False):
-        self.page = browser.new_page(no_viewport=True)
+        webkit = browser.browser_type.name == "webkit"
+        require(not webkit or workflow, "Use Chrome for the paired comparison")
+        self.page = (browser.new_page(viewport={"width": 840, "height": 610}) if webkit
+                     else browser.new_page(no_viewport=True))
         self.marker = "DriverFixture" + uuid.uuid4().hex[:12]
         self.url = (HERE / ("workflow.html" if workflow else "fixture.html")).as_uri()
         self.page.goto(self.url)
         self.page.evaluate("title => document.title = title", self.marker)
-        info = browser.new_browser_cdp_session().send("SystemInfo.getProcessInfo")
-        self.pid = next(p["id"] for p in info["processInfo"] if p["type"] == "browser")
+        if webkit:
+            self.pid = self.activate_webkit()
+        else:
+            info = browser.new_browser_cdp_session().send("SystemInfo.getProcessInfo")
+            self.pid = next(p["id"] for p in info["processInfo"] if p["type"] == "browser")
         window = local_review.wait(lambda: self.window())
         self.wid = window["kCGWindowNumber"]
         self.bounds = dict(window["kCGWindowBounds"])
@@ -124,6 +130,27 @@ class Fixture:
         )
         self.expected = self.pid
         self.guard()
+
+    def activate_webkit(self):
+        # Playwright WebKit starts behind the active app and has no Chrome
+        # debugging session. Identify the exact test window before activation.
+        def matching():
+            matches = [w for w in windows() if self.marker in w.get("kCGWindowName", "")
+                       and w["kCGWindowLayer"] == 0]
+            return matches[0] if len(matches) == 1 else None
+
+        initial = local_review.wait(matching)
+        pid = initial["kCGWindowOwnerPID"]
+        app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        require(app and app.bundleIdentifier() == "org.webkit.Playwright"
+                and app.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps),
+                "Cannot activate the disposable WebKit process")
+        local_review.wait(lambda: front() == pid)
+        self.page.wait_for_timeout(550)
+        final = local_review.wait(matching)
+        require(final["kCGWindowOwnerPID"] == pid
+                and final["kCGWindowNumber"] == initial["kCGWindowNumber"], "Test window changed")
+        return pid
 
     def window(self):
         return next(
@@ -358,9 +385,12 @@ def run(output, blocks, only, experiment=False, page_focus=False):
                 start = i % len(names)
                 for order, driver in enumerate(names[start:] + names[:start], 1):
                     for task in TASKS:
+                        load = os.getloadavg()[0]
                         row = trial(fixture, drivers, mode, i + 1, driver, order, task)
                         if page_focus:
                             row["start"] = "page"
+                        if experiment:
+                            row["load_1m"] = round(load, 2)
                         if writer is None:
                             writer = csv.DictWriter(output, fieldnames=list(row), lineterminator="\n")
                             writer.writeheader()

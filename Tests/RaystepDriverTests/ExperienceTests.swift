@@ -1,3 +1,4 @@
+import CoreGraphics
 import RaystepExperience
 import XCTest
 
@@ -25,6 +26,27 @@ final class ExperienceTests: XCTestCase {
     XCTAssertNil(map.reveal("Code", in: [a]))
     XCTAssertNil(map.reveal("Code", in: [openA, other]))
     XCTAssertNil(map.reveal("Name", in: closed))
+  }
+
+  func testReflowRequiresAnExactPreviouslyConfirmedOutcome() {
+    var map = ControlMap()
+    let start = [other, a]
+    let end = [other, openA, item]
+    let rect = CGRect(x: 240, y: 12, width: 25, height: 25)
+    func matches(_ view: [Item], by dx: CGFloat = 15) -> Bool {
+      map.confirmedReflow(
+        at: 1, from: start, to: view, original: rect,
+        current: rect.offsetBy(dx: dx, dy: 0))
+    }
+    map.verifiedToggle(at: 1, from: start, to: end)
+    XCTAssertFalse(matches(end))
+    map.verifiedToggle(at: 1, from: end, to: start)
+    XCTAssertTrue(matches([item, openA, other]))
+    XCTAssertFalse(matches(end, by: 40))
+    XCTAssertFalse(matches([other, openA, b]))
+    XCTAssertFalse(matches([other, openA, item, b]))
+    XCTAssertFalse(matches([other, openA, item, item]))
+    XCTAssertFalse(matches([other, a, item]))
   }
 
   func testComposesPrerequisitesAndForgetsDisprovenPrediction() {

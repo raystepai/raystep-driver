@@ -159,8 +159,11 @@ def workflows(rows):
     checks = ("first", "second", "clean", "verified")
     for r in rows:
         key = r["phase"], int(r["case"])
-        if not r["target"] or targets.setdefault(key, r["target"]) != r["target"]:
+        target = r["target"], r.get("action")
+        if not r["target"] or targets.setdefault(key, target) != target:
             raise ValueError("Mismatched workflow targets")
+        if not 0 <= int(r["hints"]) <= int(r["actions"]) or (r["arm"] != "learn" and int(r["hints"])):
+            raise ValueError("Invalid number of workflow hints")
         if any(r[k] not in ("0", "1") for k in checks) or int(r["ms"]) < 0:
             raise ValueError("Invalid workflow reading")
         if r["phase"] == "train" and (int(r["actions"]) != 2 or any(r[k] != "1" for k in checks)):

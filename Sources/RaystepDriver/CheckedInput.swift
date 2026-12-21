@@ -1,4 +1,5 @@
 import AppKit
+import RaystepExperience
 
 /// The host owns consent, cancellation and any application-specific access policy.
 /// Native dispatch, stale-view checks and evidence are shared by all front ends.
@@ -31,7 +32,7 @@ import AppKit
   public func performChecked(
     _ step: Step, frame: Frame, target t: Target, reviewed review: Bool,
     replacing replaceField: Bool, menu: AppMenu?, asked: ContinuousClock.Instant,
-    checkDisclosures: Bool = false,
+    learning: ControlMap? = nil,
     validate: (Frame) throws -> Void, update: (InputEvent) throws -> Void,
     observed: (Feed.Evidence) -> Void
   ) async throws -> String {
@@ -231,7 +232,7 @@ import AppKit
     }
     if step.plainClick || step.op == .press,
       let box = fresh.actionTarget(step),
-      let was = box.checked ?? (checkDisclosures ? box.expanded : nil)
+      let was = box.checked ?? (learning != nil ? box.expanded : nil)
     {
       // A form can undo an optimistic change. A covered page can also
       // defer the change itself until a later timer tick.
@@ -243,11 +244,21 @@ import AppKit
       }
       let after = try await t.currentState().0
       try checkTaskAccess()
-      if checkDisclosures { try validate(after) }
+      if learning != nil { try validate(after) }
+      // AXPress addresses the element itself. Only a previously confirmed
+      // reveal can explain movement after dispatch. Point clicks stay exact.
+      func matchesPosition(_ same: Control) -> Bool {
+        if box.rect == same.rect { return true }
+        guard step.op == .press, let number = step.element, let learning,
+          fresh.learnable, after.learnable else { return false }
+        return learning.confirmedReflow(
+          at: number - 1, from: fresh.mapItems, to: after.mapItems,
+          original: box.rect, current: same.rect)
+      }
       guard current(fresh), fresh.identity == after.identity,
         let same = after.controls.first(where: { CFEqual(box.ref, $0.ref) }),
-        box.label == same.label, box.rect == same.rect, let checked = same.checked ?? same.expanded,
-        checked != was
+        box.label == same.label, let checked = same.checked ?? same.expanded,
+        checked != was, matchesPosition(same)
       else {
         if box.expanded != nil { throw Issue("Couldn’t verify the disclosure change.") }
         throw Issue.checkboxUnconfirmed

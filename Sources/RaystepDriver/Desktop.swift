@@ -397,6 +397,7 @@ import ScreenCaptureKit
       window: inspection.window, followedID: selection.followedID,
       keyboardFocus: inspection.keyboardFocus, pixelSource: .absent, masks: inspection.masks)
     frame.dialog = inspection.dialogs.last?.rect.intersection(rect)
+    frame.webArea = inspection.webArea
     if inspection.dialogs.count == 1, inspection.clippedButtons >= 2,
       let dialog = frame.dialog, !dialog.isEmpty
     {
@@ -527,6 +528,7 @@ import ScreenCaptureKit
     /// Web dialogs and alerts in the page, which cover whatever lies beneath them.
     var dialogs: [(ref: AXUIElement, rect: CGRect)] = []
     var clippedButtons = 0
+    var webArea: AXUIElement?
     var window: AXUIElement?
     var keyboardFocus: AXUIElement?
     var keyboardField: Control?
@@ -582,6 +584,8 @@ import ScreenCaptureKit
           if field.intersects(rect) { masks.append(field) }
           continue
         }
+        // A web document can exist before any of its editors are visible.
+        if available, webArea == nil, node.role == "AXWebArea" { webArea = element }
         if available, controls.count < Step.controlLimit + 64 || Control.textRoles.contains(node.role),
           node.role != "AXStaticText" || listChildren.contains(element),
           let item = Control(element, checked: node)
@@ -2248,6 +2252,7 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
   public var jpeg: Data
   public let bounds: CGRect, controls: [Control], captured: ContinuousClock.Instant
   public var dialog: CGRect?
+  var webArea: AXUIElement?
   public var revealChoices: Step?
   public var window: AXUIElement?
   public var followedID: UInt64?

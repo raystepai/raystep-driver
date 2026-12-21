@@ -133,9 +133,13 @@ public struct Permissions: Encodable {
   }
 
   private func checkDocument(_ frame: Frame) throws {
-    guard state.accept(SharedDocument(frame)) else {
+    let document = SharedDocument(frame)
+    guard state.accept(document) else {
       stop()
       throw Issue("The shared document changed. Select the window again.")
+    }
+    if map != nil && (!frame.learnable || (frame.webArea != nil && document.location == nil)) {
+      map = ControlMap()
     }
   }
 
@@ -211,7 +215,7 @@ public struct Permissions: Encodable {
       var beforeToggle, afterToggle: Frame?
       _ = try await performChecked(
         step, frame: plan, target: target, reviewed: true, replacing: replace, menu: menu,
-        asked: asked, checkDisclosures: map != nil,
+        asked: asked, learning: map,
         validate: { fresh in
           try checkDocument(fresh)
         },
@@ -224,7 +228,7 @@ public struct Permissions: Encodable {
           case .notSent: status = .notSent
           case .sent: break
           case .dispatched(_, let fresh, _):
-            if map != nil, step.plainClick || step.op == .press,
+            if map != nil, fresh.learnable, step.plainClick || step.op == .press,
               control?.checked != nil || control?.expanded != nil {
               beforeToggle = fresh
             }
@@ -241,7 +245,7 @@ public struct Permissions: Encodable {
             evidence = "Pixels changed along the drag path."
           }
         })
-      if status == .verified, let before = beforeToggle, let after = afterToggle,
+      if status == .verified, let before = beforeToggle, let after = afterToggle, after.learnable,
         let control, let index = before.controls.firstIndex(where: { $0.ref == control.ref })
       {
         map?.verifiedToggle(at: index, from: before.mapItems, to: after.mapItems)
@@ -268,7 +272,9 @@ public struct Permissions: Encodable {
   }
 }
 
-private extension Frame {
+extension Frame {
+  var learnable: Bool { window != nil && dialog == nil && masks.isEmpty }
+
   var mapItems: [ControlMap.Item] {
     controls.map { .init($0.label, editable: $0.editable, checked: $0.checked, expanded: $0.expanded) }
   }

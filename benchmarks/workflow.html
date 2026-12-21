@@ -50,6 +50,10 @@
       box.onchange = () => {
         changes.push(name);
         group.hidden = !box.checked;
+        if (name === "Group K" && variant?.startsWith("shift")) {
+          box.style.transform = "translateX(12px)";
+          if (variant === "shift-replace") box.replaceWith(box.cloneNode());
+        }
         if (variant === "rollback") setTimeout(() => {
           box.checked = false;
           group.hidden = true;
@@ -65,7 +69,7 @@
       for (const [name, field] of (order & 2 ? [...groups].reverse() : groups)) {
         const block = document.createElement("div");
         const input = document.createElement("input");
-        const title = variant === "renamed" ? "Spare" + name : field;
+        const title = ["renamed", "shift-rename"].includes(variant) ? "Spare" + name : field;
         input.setAttribute("aria-label", title);
         input.oninput = () => writes.push(title);
         block.append(input);
@@ -74,6 +78,10 @@
       main.append(section);
     }
     if (variant === "duplicate") toggle(main, "Panel A", document.createElement("div"));
+  }
+  function visible() {
+    return [...main.querySelectorAll('input, button')].filter(i => i.offsetHeight)
+      .map(i => [i.ariaLabel || i.textContent, i.checked ?? i.ariaExpanded]);
   }
   function result([field, value]) {
     const inputs = [...document.querySelectorAll('input:not([type=checkbox])')];

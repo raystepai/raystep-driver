@@ -10,7 +10,7 @@ struct SharedDocument: Equatable {
 extension SharedDocument {
   init(_ frame: Frame) {
     let document = frame.window.flatMap { attribute($0, "AXDocument") as? String }
-    let page = frame.controls.first(where: { $0.editable && $0.webField })?.webArea
+    let page = frame.webArea ?? frame.controls.first(where: { $0.editable && $0.webField })?.webArea
     self.init(
       window: frame.window, tab: frame.identity.tab,
       location: document?.hashValue ?? page.flatMap { (attribute($0, "AXURL") as? URL)?.hashValue })

@@ -36,6 +36,8 @@ class TestScores(unittest.TestCase):
         self.assertEqual(result["script"]["paired"], 7)
         for bad in (rows, rows[:-1] + training, rows + training + training[:1],
                     rows[:-1] + [dict(rows[-1], target="wrong")] + training,
+                    rows[:-1] + [dict(rows[-1], hints="4")] + training,
+                    rows[:-1] + [dict(rows[-1], action="edit")] + training,
                     rows + training[:-1] + [dict(training[-1], verified="0")],
                     rows + training[:-1] + [dict(training[-1], actions="0")]):
             with self.assertRaises(ValueError):
