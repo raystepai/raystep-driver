@@ -1,0 +1,88 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'">
+<title>Local control map</title>
+<style>
+  body { font: 18px system-ui; color: #16324f; background: #f8fafb; }
+  main { display: flex; gap: 16px; }
+  section { width: 325px; padding: 12px; border: 1px solid #bdcde0; }
+  label { display: block; height: 44px; }
+  input { font: inherit; width: 200px; }
+  input[type=checkbox] { width: 25px; height: 25px; vertical-align: middle; }
+  div { margin-left: 18px; min-height: 80px; }
+</style>
+<main></main>
+<script>
+  const layout = [
+    ["Panel A", [["Group K", "Colour"], ["Group S", "Length"]]],
+    ["Panel B", [["Group V", "Weight"], ["Group R", "Height"]]]
+  ];
+  let changes, writes;
+  const main = document.querySelector("main");
+  function build({open, order, variant, disclosure}) {
+    changes = [];
+    writes = [];
+    main.replaceChildren();
+    main.style.margin = (order % 3 * 22) + "px " + (order % 4 * 45) + "px";
+    function toggle(parent, name, group) {
+      if (disclosure && name.startsWith("Panel")) {
+        const button = document.createElement("button");
+        button.textContent = name;
+        function expand(show) {
+          group.hidden = !show;
+          button.setAttribute("aria-expanded", String(show));
+        }
+        expand(open === name);
+        button.onclick = () => {
+          changes.push(name);
+          expand(group.hidden);
+          if (variant === "rollback") setTimeout(() => expand(false), 230);
+        };
+        parent.append(button, group);
+        return;
+      }
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.setAttribute("aria-label", name);
+      box.checked = name === open;
+      group.hidden = !box.checked;
+      box.onchange = () => {
+        changes.push(name);
+        group.hidden = !box.checked;
+        if (variant === "rollback") setTimeout(() => {
+          box.checked = false;
+          group.hidden = true;
+        }, 230);
+      };
+      label.append(box, " " + name);
+      parent.append(label, group);
+    }
+    for (const [panel, groups] of (order & 1 ? [...layout].reverse() : layout)) {
+      const section = document.createElement("section");
+      const group = document.createElement("div");
+      toggle(section, panel, group);
+      for (const [name, field] of (order & 2 ? [...groups].reverse() : groups)) {
+        const block = document.createElement("div");
+        const input = document.createElement("input");
+        const title = variant === "renamed" ? "Spare" + name : field;
+        input.setAttribute("aria-label", title);
+        input.oninput = () => writes.push(title);
+        block.append(input);
+        toggle(group, name, block);
+      }
+      main.append(section);
+    }
+    if (variant === "duplicate") toggle(main, "Panel A", document.createElement("div"));
+  }
+  function result([field, value]) {
+    const inputs = [...document.querySelectorAll('input:not([type=checkbox])')];
+    return {
+      changes, writes,
+      correct: value === null ? document.activeElement.ariaLabel === field && !writes.length :
+        writes.length > 0 && writes.every(name => name === field) &&
+        inputs.some(i => i.ariaLabel === field && i.value === value && i.offsetHeight > 0) &&
+        inputs.every(i => i.ariaLabel === field || !i.value)
+    };
+  }
+</script>

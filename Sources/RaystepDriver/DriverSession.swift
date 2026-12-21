@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import RaystepExperience
 
 public struct Permissions: Encodable {
   public let accessibility: Bool
@@ -25,7 +26,7 @@ public struct Permissions: Encodable {
   private let host: WindowHost
   private init(_ host: WindowHost) { self.host = host }
 
-  public static func selectWindow() async throws -> DriverSession {
+  public static func selectWindow(learning: Bool = false) async throws -> DriverSession {
     try Permissions().check()
     let targets = try await Target.list().filter {
       !$0.acrossApps && !$0.followsApp && !Target.blocked.contains($0.bundle)
@@ -37,11 +38,11 @@ public struct Permissions: Encodable {
       panel.close()
       throw Issue("Window sharing declined or timed out.")
     }
-    return DriverSession(WindowHost(target: target, mode: mode, panel: panel))
+    return DriverSession(WindowHost(target: target, mode: mode, panel: panel, learning: learning))
   }
 
-  public func observe(includeImage: Bool = false) async throws -> Observation {
-    try await host.observe(includeImage: includeImage)
+  public func observe(includeImage: Bool = false, seeking field: String? = nil) async throws -> Observation {
+    try await host.observe(includeImage: includeImage, seeking: field)
   }
 
   public func act(_ action: DriverAction, on view: UUID) async -> ActionResult {
@@ -75,13 +76,15 @@ public struct Permissions: Encodable {
   #endif
 
   private var state = Sharing()
+  private var map: ControlMap?
   private var frame: Frame?
   private var observing = false
   private var pending: Task<ActionResult, Never>?
   private var expiry: Task<Void, Never>?
   private let deadline = ContinuousClock.now + .seconds(1800)
 
-  init(target: Target, mode: Mode, panel: LocalReview) {
+  init(target: Target, mode: Mode, panel: LocalReview, learning: Bool) {
+    map = learning ? ControlMap() : nil
     self.target = target.forActions(in: mode)
     self.mode = mode
     self.panel = panel
@@ -103,6 +106,7 @@ public struct Permissions: Encodable {
   func stop() {
     guard expiry != nil else { return }
     state.stop()
+    map = nil
     frame = nil
     pending?.cancel()
     expiry?.cancel()
@@ -139,7 +143,7 @@ public struct Permissions: Encodable {
   func current(_ frame: Frame) -> Bool { !state.stopped && .now < deadline }
   func observeAgain() throws {}
 
-  func observe(includeImage: Bool) async throws -> Observation {
+  func observe(includeImage: Bool, seeking field: String?) async throws -> Observation {
     guard !observing, pending == nil else { throw Issue("A request is still in progress.") }
     observing = true
     defer { observing = false }
@@ -152,13 +156,17 @@ public struct Permissions: Encodable {
       let (x, y) = captured.center(control)
       return Observation.Element(
         id: i + 1, label: control.label, focused: control.focused,
-        editable: control.editable, checked: control.checked, x: x, y: y)
+        editable: control.editable, checked: control.checked,
+        expanded: map == nil ? nil : control.expanded, x: x, y: y)
     }
     if !state.uncertain && mode.canControl { frame = captured }
+    let hint = field.flatMap { name in
+      frame.flatMap { map?.reveal(name, in: $0.mapItems) }
+    }
     return Observation(
       view: state.observe(), mode: mode == .preview ? "Observe" : mode.rawValue,
       controls: controls, jpeg: includeImage ? captured.jpeg : nil,
-      needsReview: state.uncertain)
+      needsReview: state.uncertain, reveal: hint.map { $0 + 1 })
   }
 
   func act(_ action: DriverAction, on view: UUID) async -> ActionResult {
@@ -178,6 +186,7 @@ public struct Permissions: Encodable {
       task.cancel()
     }
     pending = nil
+    if result.status == .unconfirmed, map != nil { map = ControlMap() }
     state.finish(result.status)
     if !state.stopped { panel.sharing(target, mode: mode, uncertain: state.uncertain) }
     return result
@@ -199,9 +208,10 @@ public struct Permissions: Encodable {
         await panel.review(step, target: target, mode: mode, control: control, replacing: replace)
       else { throw Issue("The action was denied or timed out.") }
       try checkTaskAccess()
+      var beforeToggle, afterToggle: Frame?
       _ = try await performChecked(
         step, frame: plan, target: target, reviewed: true, replacing: replace, menu: menu,
-        asked: asked,
+        asked: asked, checkDisclosures: map != nil,
         validate: { fresh in
           try checkDocument(fresh)
         },
@@ -212,7 +222,11 @@ public struct Permissions: Encodable {
             guard state.canSend else { throw CancellationError() }
             status = .unconfirmed
           case .notSent: status = .notSent
-          case .sent, .dispatched: break
+          case .sent: break
+          case .dispatched(_, let fresh, _):
+            if map != nil, control?.checked != nil || control?.expanded != nil {
+              beforeToggle = fresh
+            }
           case .verified(let report):
             status = .verified
             evidence =
@@ -220,11 +234,18 @@ public struct Permissions: Encodable {
           }
         },
         observed: { observation in
+          if beforeToggle != nil, case .view(let after) = observation { afterToggle = after }
           if step.op == .drag, case .view = observation {
             status = .verified
             evidence = "Pixels changed along the drag path."
           }
         })
+      if status == .verified, let before = beforeToggle, let after = afterToggle,
+        let control, let index = before.controls.firstIndex(where: { $0.ref == control.ref }),
+        SharedDocument(before) == SharedDocument(after)
+      {
+        map?.verifiedToggle(at: index, from: before.mapItems, to: after.mapItems)
+      }
       if step.op == .focus, let control, let after = try? await target.currentState().0,
         after.identity == plan.identity, after.keyboardFocus == control.ref
       {
@@ -244,5 +265,11 @@ public struct Permissions: Encodable {
         : error.localizedDescription
     }
     return ActionResult(status: status, reason: evidence)
+  }
+}
+
+private extension Frame {
+  var mapItems: [ControlMap.Item] {
+    controls.map { .init($0.label, editable: $0.editable, checked: $0.checked, expanded: $0.expanded) }
   }
 }

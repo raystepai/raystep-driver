@@ -1998,6 +1998,7 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
   // A link can change its destination without changing a single pixel.
   public let linkHash: Int?
   public let linkMenuOpen: Bool?
+  public let expanded: Bool?
   public let choice: Int?
   public let selection: CFTypeRef?
   public let selectedTab: Bool
@@ -2013,6 +2014,7 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
   private static let commonKeys = ["AXPosition", "AXSize", "AXEnabled"] + labelKeys
   private static let optionKeys = commonKeys + ["AXValue"]
   private static let linkKeys = commonKeys + ["AXURL", "AXHasPopup", "AXExpanded"]
+  private static let buttonKeys = commonKeys + ["AXExpanded", "AXHasPopup"]
   private static let textKeys = commonKeys + ["AXFocused", "AXValue", "AXSelectedTextRange"]
   // Both the tree walk and individual spot checks must confirm that the
   // field is safe before the batch can include its value.
@@ -2036,6 +2038,7 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
     var result: CFArray?
     let read: (String) -> CFTypeRef?
     let keys = option ? Self.optionKeys
+      : role == "AXButton" ? Self.buttonKeys
       : button ? (role == "AXLink" ? Self.linkKeys : Self.commonKeys) : Self.textKeys
     if AXUIElementCopyMultipleAttributeValues(
       element, keys as CFArray, [], &result) == .success,
@@ -2061,6 +2064,8 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
       .joined(separator: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
     label = role + " " + clean.prefix(100)
     editable = ControlLabel.field(role)
+    expanded = role == "AXButton" && read("AXHasPopup") as? Bool != true
+      ? read("AXExpanded") as? Bool : nil
     focused = editable && read("AXFocused") as? Bool == true
     valueHash = editable ? (read("AXValue") as? String)?.hashValue : nil
     if role == "AXLink", let url = read("AXURL") as? URL, url.scheme == "https", url.host != nil {
@@ -2220,7 +2225,7 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
       && webField && other.writableValue
     return (label == other.label || distant) && (rect == other.rect || wider) && CFEqual(ref, other.ref)
       && focused == other.focused && valueHash == other.valueHash && linkHash == other.linkHash
-      && choice == other.choice && linkMenuOpen == other.linkMenuOpen
+      && choice == other.choice && linkMenuOpen == other.linkMenuOpen && expanded == other.expanded
       && CFEqual(selection ?? kCFNull, other.selection ?? kCFNull)
   }
 }

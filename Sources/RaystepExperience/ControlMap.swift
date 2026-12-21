@@ -1,0 +1,89 @@
+import Foundation
+
+/// Raystep 2.0 experiment. One map per shared document. Learn reversible changes
+/// to the available controls, never text, coordinates or authority to act.
+public struct ControlMap {
+  public struct Item: Equatable {
+    fileprivate let name: Int?
+    fileprivate let role: Int
+    fileprivate let state: Bool?
+
+    public init(_ label: String, editable: Bool = false, checked: Bool? = nil, expanded: Bool? = nil) {
+      let parts = label.split(separator: " ", maxSplits: 1)
+      let kind = String(parts.first ?? "")
+      state = kind == "AXCheckBox" ? checked : kind == "AXButton" ? expanded : nil
+      let field = editable && EditMemory.Editor(label, web: false) != nil
+      name = (state != nil || field) && parts.count == 2 ? ControlMap.key(String(parts[1])) : nil
+      role = kind.hashValue
+    }
+  }
+
+  private static func key(_ name: String) -> Int? {
+    let value = name.trimmingCharacters(in: .whitespaces)
+    guard !value.isEmpty, value.count <= 128,
+      value.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+    return value.lowercased().hashValue
+  }
+
+  private typealias View = [Int: Item]
+  private struct Rule {
+    let start: View
+    let added: View
+    var reversed = false
+  }
+  private var rules: [Int: Rule] = [:]
+  public init() {}
+
+  private func view(_ items: [Item]) -> View? {
+    var result = View()
+    for item in items {
+      guard let name = item.name else { continue }
+      guard result.updateValue(item, forKey: name) == nil else { return nil }
+    }
+    return result
+  }
+
+  /// Only call after a stable, identity-checked native toggle receipt.
+  public mutating func verifiedToggle(at index: Int, from before: [Item], to after: [Item]) {
+    guard before.indices.contains(index), let source = before[index].name,
+      let was = before[index].state else { return }
+    let prior = rules.removeValue(forKey: source)
+    guard let start = view(before), let end = view(after),
+      start[source]?.role == end[source]?.role, end[source]?.state == !was,
+      start.allSatisfy({ name, item in name == source || end[name] == nil || end[name] == item })
+    else { return }
+    let added = end.filter { start[$0.key] == nil }
+    let removed = start.filter { end[$0.key] == nil }
+    if !added.isEmpty && removed.isEmpty {
+      // A new outcome replaces a contradicted hypothesis immediately.
+      let confirmed = prior?.added == added && prior?.start == start && prior?.reversed == true
+      if rules.count < 64 { rules[source] = Rule(start: start, added: added, reversed: confirmed) }
+    } else if added.isEmpty, var prior, prior.added == removed, prior.start == end {
+      prior.reversed = true
+      rules[source] = prior
+    }
+  }
+
+  /// Work backwards through confirmed prerequisites. Return just the next
+  /// index in this observation. The caller still has to request and review it.
+  public func reveal(_ title: String, in items: [Item]) -> Int? {
+    guard var goal = Self.key(title), let now = view(items), now[goal] == nil else { return nil }
+    var seen = Set<Int>()
+    var required: Item?
+    while seen.insert(goal).inserted {
+      let candidates = rules.filter { _, rule in
+        guard rule.reversed, let child = rule.added[goal] else { return false }
+        return required.map { child == $0 } ?? (child.state == nil)
+      }
+      guard candidates.count == 1, let (source, rule) = candidates.first else { return nil }
+      if now[source] != nil {
+        guard rule.start.allSatisfy({ now[$0.key] == $0.value }),
+          rule.added.keys.allSatisfy({ now[$0] == nil }) else { return nil }
+        return items.firstIndex { $0.name == source }
+      }
+      required = rule.start[source]
+      goal = source
+    }
+    return nil
+  }
+}

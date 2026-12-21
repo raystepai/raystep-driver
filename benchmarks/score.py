@@ -13,6 +13,10 @@ TASKS = ("scroll", "home", "link", "checkbox", "rollback")
 MODES = {"foreground": DRIVERS, "background": DRIVERS[:3]}
 
 
+def participants(mode, experiment):
+    return MODES[mode] + (("raystep2",) if experiment else ())
+
+
 def compare(rows, drivers):
     """Count every attempt. Time only the same successful actions for everyone."""
     groups = defaultdict(dict)
@@ -95,7 +99,9 @@ def outcome(task, first, second, focus, pointer):
 
 
 def fixture(rows, mode, *, page_only=False):
-    drivers = MODES[mode]
+    if {r.get("start", "original") for r in rows} not in ({"original"}, {"page"}):
+        raise ValueError("Missing or mixed keyboard focus setup")
+    drivers = participants(mode, any(r["driver"] == "raystep2" for r in rows))
     attempts, alerts = [], defaultdict(Counter)
     rounds = set()
     for r in rows:
@@ -135,6 +141,41 @@ def read(path):
         return list(csv.DictReader(file))
 
 
+WORKFLOW_ARMS = ("search", "script", "learn")
+
+
+def workflows(rows):
+    blocks = {int(row["block"]) for row in rows}
+    expected = {
+        (block, arm, "test", case)
+        for block in blocks for arm in WORKFLOW_ARMS for case in range(1, 9)
+    } | {(block, "learn", "train", case) for block in blocks for case in range(1, 7)}
+    observed = {
+        (int(r["block"]), r["arm"], r["phase"], int(r["case"])) for r in rows
+    }
+    if not blocks or blocks != set(range(1, max(blocks) + 1)) or observed != expected or len(rows) != len(expected):
+        raise ValueError("Missing, unexpected or duplicate workflow trial")
+    test = [r for r in rows if r["phase"] == "test"]
+    matched = compare([
+        dict(task=(int(r["block"]), int(r["case"])), driver=r["arm"], ms=int(r["ms"]),
+             passed=all(r[key] == "1" for key in ("first", "second", "clean", "verified")))
+        for r in test
+    ], WORKFLOW_ARMS)
+    results = {}
+    for arm, (passed, total, paired, ms) in matched.items():
+        trials = [r for r in test if r["arm"] == arm]
+        training = [r for r in rows if r["phase"] == "train" and r["arm"] == arm]
+        results[arm] = dict(
+            passed=passed, total=total, paired=paired, median_ms=ms,
+            actions=sum(int(r["actions"]) for r in trials),
+            hints=sum(int(r["hints"]) for r in trials),
+            test_ms=sum(int(r["ms"]) for r in trials),
+            train_ms=sum(int(r["ms"]) for r in training),
+            train_actions=sum(int(r["actions"]) for r in training),
+        )
+    return results
+
+
 def duration(ms):
     return "—" if ms is None else f"{ms:,} ms"
 
@@ -157,7 +198,9 @@ def standalone_table(rows):
         "| Driver | Foreground | Median | Background | Median |",
         "| --- | ---: | ---: | ---: | ---: |",
     ]
-    for d, label in zip(DRIVERS, LABELS):
+    labels = dict(zip(DRIVERS, LABELS), raystep2="Raystep 2.0 (experiment)")
+    for d in scores[0]:
+        label = labels[d]
         fields = [label]
         for mode in scores:
             if d in mode:

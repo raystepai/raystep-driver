@@ -39,4 +39,14 @@ with subprocess.Popen([binary, "session"], stdin=subprocess.PIPE, stdout=subproc
             assert "error" in reply
     server.stdin.close()
     assert server.wait(timeout=5) == 0
+for command in ("session", "session-2"):
+    with subprocess.Popen([binary, command], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          text=True) as server:
+        for seek in (True, "", "x" * 129):
+            print(json.dumps({"tool": "observe", "seek": seek}), file=server.stdin, flush=True)
+            assert "error" in json.loads(server.stdout.readline())
+        print('{"tool":"stop"}', file=server.stdin, flush=True)
+        assert json.loads(server.stdout.readline())["stopped"]
+        server.stdin.close()
+        assert server.wait(timeout=5) == 0
 print("stdio checks passed")

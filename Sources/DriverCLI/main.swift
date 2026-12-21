@@ -18,12 +18,16 @@ private func write(_ response: Object) {
 
 @MainActor final class Server {
   let mcp: Bool
+  let learning: Bool
   private var session: DriverSession?
   private var stopped = false
   private var request: Task<Void, Never>?
   private var requestID: AnyHashable?
 
-  init(mcp: Bool) { self.mcp = mcp }
+  init(mcp: Bool, learning: Bool) {
+    self.mcp = mcp
+    self.learning = learning
+  }
 
   static let tools: [Object] = {
     func tool(
@@ -66,11 +70,13 @@ private func write(_ response: Object) {
     guard !stopped else { throw Issue("Sharing ended. Start a new session to share again.") }
     switch name {
     case "observe":
-      guard Set(args.keys).isSubset(of: ["image"]),
+      let field = args["seek"] as? String
+      guard Set(args.keys).isSubset(of: learning ? ["image", "seek"] : ["image"]),
+        args["seek"] == nil || field.map({ (1...128).contains($0.count) }) == true,
         args["image"].map({ CFGetTypeID($0 as CFTypeRef) == CFBooleanGetTypeID() }) ?? true
       else { throw Issue("Only an optional image boolean is accepted.") }
       if session == nil {
-        let selected = try await DriverSession.selectWindow()
+        let selected = try await DriverSession.selectWindow(learning: learning)
         guard !stopped, !Task.isCancelled else {
           selected.stop()
           throw CancellationError()
@@ -78,7 +84,7 @@ private func write(_ response: Object) {
         session = selected
       }
       guard let session else { throw Issue("Select a window first.") }
-      return try encode(await session.observe(includeImage: args["image"] as? Bool ?? false))
+      return try encode(await session.observe(includeImage: args["image"] as? Bool ?? false, seeking: field))
     case "act":
       guard args.count == 2, let view = (args["view"] as? String).flatMap(UUID.init),
         let command = args["command"] as? String, let session
@@ -187,10 +193,10 @@ case "doctor":
       "Open System Settings → Privacy & Security. Enable Accessibility and Screen Recording for the host running the driver. Quit and reopen the host."
   }
   write(result)
-case "session", "mcp", "demo":
+case "session", "session-2", "mcp", "demo":
   let app = NSApplication.shared
   app.setActivationPolicy(.accessory)
-  let server = MainActor.assumeIsolated { Server(mcp: command == "mcp") }
+  let server = MainActor.assumeIsolated { Server(mcp: command == "mcp", learning: command == "session-2") }
   if command == "demo" {
     Task { @MainActor in
       do {
@@ -216,5 +222,5 @@ case "session", "mcp", "demo":
   }
   app.run()
 default:
-  print("Usage: raystep-driver doctor | demo | session | mcp")
+  print("Usage: raystep-driver doctor | demo | session | session-2 | mcp")
 }

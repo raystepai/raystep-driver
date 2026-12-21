@@ -31,6 +31,7 @@ import AppKit
   public func performChecked(
     _ step: Step, frame: Frame, target t: Target, reviewed review: Bool,
     replacing replaceField: Bool, menu: AppMenu?, asked: ContinuousClock.Instant,
+    checkDisclosures: Bool = false,
     validate: (Frame) throws -> Void, update: (InputEvent) throws -> Void,
     observed: (Feed.Evidence) -> Void
   ) async throws -> String {
@@ -229,7 +230,8 @@ import AppKit
       throw Issue.entryUnconfirmed
     }
     if step.plainClick || step.op == .press,
-      let box = fresh.actionTarget(step), let was = box.checked
+      let box = fresh.actionTarget(step),
+      let was = box.checked ?? (checkDisclosures ? box.expanded : nil)
     {
       // A form can undo an optimistic change. A covered page can also
       // defer the change itself until a later timer tick.
@@ -243,9 +245,15 @@ import AppKit
       try checkTaskAccess()
       guard current(fresh), fresh.identity == after.identity,
         let same = after.controls.first(where: { CFEqual(box.ref, $0.ref) }),
-        box.label == same.label, box.rect == same.rect, let checked = same.checked, checked != was
-      else { throw Issue.checkboxUnconfirmed }
-      let report = checked ? "Checkbox is checked." : "Checkbox is unchecked."
+        box.label == same.label, box.rect == same.rect, let checked = same.checked ?? same.expanded,
+        checked != was
+      else {
+        if box.expanded != nil { throw Issue("Couldn’t verify the disclosure change.") }
+        throw Issue.checkboxUnconfirmed
+      }
+      let report = box.expanded != nil
+        ? (checked ? "Control expanded." : "Control collapsed.")
+        : (checked ? "Checkbox is checked." : "Checkbox is unchecked.")
       observed(.view(after))
       try update(.verified(report))
       return report

@@ -1,0 +1,173 @@
+"""A model-free learning trial on a disposable, local form. Takes over the desktop."""
+
+import argparse
+import csv
+import os
+import time
+
+from playwright.sync_api import sync_playwright
+
+import local_review
+from run import Fixture, elapsed, process, receive, require, send
+from score import WORKFLOW_ARMS
+
+# This is the answer key for demonstrations, the hand-authored script and
+# scoring. Search and learning receive just a field name and an allowlist.
+PATHS = {
+    "Colour": ("Panel A", "Group K"),
+    "Length": ("Panel A", "Group S"),
+    "Weight": ("Panel B", "Group V"),
+    "Height": ("Panel B", "Group R"),
+}
+BOXES = {name for path in PATHS.values() for name in path}
+LESSONS = [(None, "Panel A"), (None, "Panel B")] + list(PATHS.values())
+
+
+def reset(fixture, order, opened=None, variant=None):
+    fixture.guard()
+    fixture.page.evaluate("build", dict(order=order, open=opened, variant=variant,
+                                        disclosure=getattr(fixture, "disclosure", False)))
+    fixture.page.wait_for_timeout(200)
+    fixture.guard()
+
+
+class Session:
+    def __init__(self, child, fixture, learning):
+        self.child, self.fixture, self.learning = child, fixture, learning
+        send(child, dict(tool="observe"))
+        local_review.select(child.pid, fixture.marker, fixture.wid, True)
+        require(receive(child).get("mode") == "Drive", "Wrong session mode")
+        time.sleep(2.4)  # Same accessibility warm-up for each arm.
+
+    def observe(self, field=None):
+        self.fixture.guard()
+        request = dict(tool="observe")
+        if field and self.learning:
+            request["seek"] = field
+        send(self.child, request)
+        view = receive(self.child)
+        require("controls" in view and not view["needsReview"], "No current view")
+        self.fixture.guard()
+        return view
+
+    def act(self, view, item, value=None):
+        self.fixture.guard()
+        n = item["id"]
+        role, _, title = item["label"].partition(" ")
+        if role in ("AXCheckBox", "AXButton") and title in BOXES:
+            command, label = f"press #{n}", f"Press control #{n}"
+        elif role == "AXTextField" and title in PATHS and item["editable"]:
+            if value:
+                command, label = f"type #{n} {value}", f"Replace the field with “{value}”"
+            else:
+                command, label = f"focus #{n}", f"Focus control #{n}"
+        else:
+            raise ValueError("Refused an unexpected control")
+        send(self.child, dict(tool="act", view=view["view"], command=command))
+        local_review.approve(self.child.pid, self.fixture.marker, label, self.fixture.guard)
+        result = receive(self.child)
+        self.fixture.guard()
+        return result.get("status")
+
+
+def teach(session, parent, box):
+    reset(session.fixture, 0, parent)
+    start = time.perf_counter()
+    for checked in (False, True):
+        view = session.observe()
+        [item] = [c for c in view["controls"] if c["label"].partition(" ")[2] == box]
+        require(item.get("checked", item.get("expanded")) == checked, "Bad demonstration state")
+        require(session.act(view, item) == "verified", "Incomplete demonstration")
+    ms = elapsed(start)
+    require(session.fixture.page.evaluate("changes") == [box, box], "Wrong control changed")
+    return dict(target=box, actions=2, hints=0, first=1, second=1, clean=1, verified=1, ms=ms)
+
+
+def choose(view, field, arm, allowed_path):
+    targets = [c for c in view["controls"] if c["label"] == "AXTextField " + field]
+    if targets:
+        require(len(targets) == 1, "Ambiguous target")
+        return targets[0], False
+    boxes = [c for c in view["controls"] if c.get("checked", c.get("expanded")) is False
+             and c["label"].partition(" ")[2] in BOXES]
+    if arm == "script":
+        boxes = [c for c in boxes if c["label"].partition(" ")[2] in allowed_path]
+    if arm == "learn":
+        boxes = [c for c in boxes if c["id"] == view.get("reveal")]
+    return (boxes[0], arm == "learn") if boxes else (None, False)
+
+
+def exercise(session, arm, case, block):
+    field = list(PATHS)[(case - 1) % len(PATHS)]
+    # Each field appears twice. Change both column and row order on the repeat.
+    order = (case - 1) % 4
+    reset(session.fixture, order if case <= 4 else order ^ 3)
+    value = f"Violet {block}" if case == 8 else None
+    actions = hints = 0
+    start = time.perf_counter()
+    sent = False
+    for _ in range(len(BOXES) + 1):
+        view = session.observe(field)
+        item, hinted = choose(view, field, arm, PATHS[field] if arm == "script" else ())
+        if not item:
+            break
+        hints += int(hinted)
+        actions += 1
+        if session.act(view, item, value) != "verified":
+            break
+        if item["editable"]:
+            sent = True
+            break
+    ms = elapsed(start)
+    results = []
+    for delay in (550, 200):
+        session.fixture.page.wait_for_timeout(delay)
+        session.fixture.guard()
+        results.append(session.fixture.page.evaluate("result", [field, value]))
+    clean = all(all(w == field for w in r["writes"]) for r in results)
+    return dict(target=field, actions=actions, hints=hints, first=int(results[0]["correct"]),
+                second=int(results[1]["correct"]), clean=int(clean), verified=int(sent), ms=ms)
+
+
+def run(output, blocks):
+    columns = "block arm phase case target actions hints first second clean verified ms".split()
+    writer = csv.DictWriter(output, fieldnames=columns, lineterminator="\n")
+    writer.writeheader()
+
+    def record(phase, case, result):
+        writer.writerow(dict(block=block, arm=arm, phase=phase, case=case, **result))
+        output.flush()
+        print(block, arm, phase, case, result, flush=True)
+
+    with sync_playwright() as pw:
+        for i in range(blocks):
+            block = i + 1
+            for arm in WORKFLOW_ARMS[i:] + WORKFLOW_ARMS[:i]:
+                learning = arm == "learn"
+                driver = os.environ["RAYSTEP_2_DRIVER" if learning else "RAYSTEP_DRIVER"]
+                browser = pw.chromium.launch(headless=False, channel="chrome", args=[
+                    "--window-position=38,92", "--window-size=940,700",
+                    "--force-renderer-accessibility=complete"])
+                try:
+                    fixture = Fixture(browser, workflow=True)
+                    reset(fixture, 0)
+                    with process([driver, "session-2" if learning else "session"]) as child:
+                        session = Session(child, fixture, learning)
+                        if learning:
+                            for case, (parent, box) in enumerate(LESSONS, 1):
+                                record("train", case, teach(session, parent, box))
+                        for case in range(1, 9):
+                            record("test", case, exercise(session, arm, case, block))
+                finally:
+                    browser.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run", action="store_true", required=True,
+                        help="Allow local reviewed inputs in the disposable learning fixture")
+    parser.add_argument("--blocks", type=int, choices=(1, 3), default=3)
+    parser.add_argument("output", type=argparse.FileType("x"))
+    args = parser.parse_args()
+    with args.output:
+        run(args.output, args.blocks)

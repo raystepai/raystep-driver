@@ -130,7 +130,7 @@ extension Control {
   /// The same label, frame, value and choice, whichever Accessibility element reports them.
   public func alike(_ other: Control) -> Bool {
     label == other.label && rect == other.rect && valueHash == other.valueHash && linkHash == other.linkHash
-      && choice == other.choice && linkMenuOpen == other.linkMenuOpen
+      && choice == other.choice && linkMenuOpen == other.linkMenuOpen && expanded == other.expanded
   }
 }
 
@@ -147,6 +147,7 @@ extension Control {
       valueHash = other.valueHash
       linkHash = destination ?? other.linkHash
       linkMenuOpen = other.linkMenuOpen
+      expanded = other.expanded
       choice = other.choice
       selection = other.selection
       selectedTab = other.selectedTab

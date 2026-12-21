@@ -18,7 +18,7 @@ import ApplicationServices as ax
 import local_review
 import Quartz as q
 from playwright.sync_api import sync_playwright
-from score import HERE, MODES, TASKS
+from score import HERE, MODES, TASKS, participants
 
 NOCA = "ccf20b80fa8633a611d3690a40a612aca763dc09"
 
@@ -106,10 +106,10 @@ class Cua:
 
 
 class Fixture:
-    def __init__(self, browser):
+    def __init__(self, browser, *, workflow=False):
         self.page = browser.new_page(no_viewport=True)
         self.marker = "DriverFixture" + uuid.uuid4().hex[:12]
-        self.url = (HERE / "fixture.html").as_uri()
+        self.url = (HERE / ("workflow.html" if workflow else "fixture.html")).as_uri()
         self.page.goto(self.url)
         self.page.evaluate("title => document.title = title", self.marker)
         info = browser.new_browser_cdp_session().send("SystemInfo.getProcessInfo")
@@ -148,16 +148,33 @@ class Fixture:
             "Stop. The fixture, foreground app or selected document changed.",
         )
 
+    def focus_page(self):
+        """Optional keyboard-focus control, once before the rotation and outside scoring."""
+        self.guard()
+        # A new browser can leave OS keyboard focus in an address field even
+        # when the DOM reports the body. Only touch inert padding on our page.
+        require(self.url == (HERE / "fixture.html").as_uri()
+                and self.page.evaluate("document.elementFromPoint(700, 12).tagName") == "DIV",
+                "Expected empty fixture padding")
+        self.page.mouse.click(700, 12)
+        app = ax.AXUIElementCreateApplication(self.pid)
+
+        def focused():
+            item = local_review.get(app, "FocusedUIElement")
+            return local_review.get(item, "Role") in ("AXWebArea", "AXGroup")
+
+        local_review.wait(focused)
+        self.guard()
+
     def background(self):
         self.guard()
         finder = AppKit.NSRunningApplication.runningApplicationsWithBundleIdentifier_(
             "com.apple.finder"
         )[0]
         self.expected = finder.processIdentifier()
-        result = ax.AXUIElementSetAttributeValue(
-            ax.AXUIElementCreateApplication(self.expected), "AXFrontmost", True
-        )
-        require(result == 0, "Cannot activate Finder")
+        # AXFrontmost can report success with Finder minimized and Chrome still in front.
+        require(finder.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps),
+                "Cannot activate Finder")
         local_review.wait(lambda: front() == self.expected)
         time.sleep(0.4)
         self.guard()
@@ -245,8 +262,10 @@ def trial(fixture, drivers, mode, number, name, order, task):
     fixture.guard()
     args = fixture, foreground, task, x, y
     start = time.perf_counter()
-    if name == "raystep":
-        with process([os.environ["RAYSTEP_DRIVER"], "session"]) as child:
+    if name in ("raystep", "raystep2"):
+        command = ([os.environ["RAYSTEP_2_DRIVER"], "session-2"] if name == "raystep2"
+                   else [os.environ["RAYSTEP_DRIVER"], "session"])
+        with process(command) as child:
             read, send_ms, response = raystep(child, *args)
     else:
         handler = cua if name == "cua" else adapter
@@ -276,7 +295,7 @@ def trial(fixture, drivers, mode, number, name, order, task):
     )
 
 
-def run(output, blocks, only):
+def run(output, blocks, only, experiment=False, page_focus=False):
     repo = Path(os.environ["NOCA"]).resolve()
     require(
         subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], text=True).strip() == NOCA,
@@ -302,6 +321,8 @@ def run(output, blocks, only):
         )
         stack.callback(browser.close)
         fixture = Fixture(browser)
+        if page_focus:
+            fixture.focus_page()
         ids = [str(fixture.pid), str(fixture.wid)]
         drivers = {
             "cua": Cua(stack, temp),
@@ -315,12 +336,13 @@ def run(output, blocks, only):
         }
         print("Chrome", browser.version, fixture.bounds, flush=True)
         writer = None
-        for mode, names in MODES.items():
+        for mode, original in MODES.items():
             if only and only != mode:
                 continue
+            names = participants(mode, experiment)
             if mode == "background":
                 fixture.background()
-            for driver in names[1:]:
+            for driver in original[1:]:
                 if driver == "cua":
                     view = drivers[driver].call(
                         "get_window_state", pid=fixture.pid, window_id=fixture.wid
@@ -337,6 +359,8 @@ def run(output, blocks, only):
                 for order, driver in enumerate(names[start:] + names[:start], 1):
                     for task in TASKS:
                         row = trial(fixture, drivers, mode, i + 1, driver, order, task)
+                        if page_focus:
+                            row["start"] = "page"
                         if writer is None:
                             writer = csv.DictWriter(output, fieldnames=list(row), lineterminator="\n")
                             writer.writeheader()
@@ -359,8 +383,11 @@ if __name__ == "__main__":
         help="Allow foreground input and local review of fixed actions in this offline fixture",
     )
     cli.add_argument("--blocks", type=int, choices=(1, 2), default=2)
+    cli.add_argument("--raystep-2", action="store_true", help="Add Raystep 2.0 to each rotation")
+    cli.add_argument("--page-focus", action="store_true",
+                     help="Focus inert page padding once before the first arm")
     cli.add_argument("--mode", choices=tuple(MODES), help="Run one complete mode in isolation")
     cli.add_argument("output", type=argparse.FileType("x"))
     args = cli.parse_args()
     with args.output:
-        run(args.output, args.blocks, args.mode)
+        run(args.output, args.blocks, args.mode, args.raystep_2, args.page_focus)

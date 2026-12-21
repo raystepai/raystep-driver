@@ -115,6 +115,7 @@ public struct Observation: Encodable {
     public let focused: Bool
     public let editable: Bool
     public let checked: Bool?
+    public let expanded: Bool?
     public let x: Int
     public let y: Int
   }
@@ -124,4 +125,6 @@ public struct Observation: Encodable {
   public let controls: [Element]
   public let jpeg: Data?
   public let needsReview: Bool
+  /// Advisory ID in this observation only. Acting still needs a fresh view and local approval.
+  public let reveal: Int?
 }
