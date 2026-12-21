@@ -131,7 +131,9 @@ def exercise(session, arm, case, block):
     field = list(PATHS)[(case - 1) % len(PATHS)]
     # Each field appears twice. Change both column and row order on the repeat.
     order = (case - 1) % 4
-    reset(session.fixture, order if case <= 4 else order ^ 3)
+    prior = session.fixture.page.evaluate("values")
+    reset(session.fixture, order if case <= 4 else order ^ 3, variant="draft")
+    require(session.fixture.page.evaluate("values") == prior, "Fixture discarded the draft")
     value = f"Sample {block}-{case}" if case > 4 else None
     actions = hints = 0
     opened = []
@@ -156,8 +158,9 @@ def exercise(session, arm, case, block):
     for delay in (550, 200):
         session.fixture.page.wait_for_timeout(delay)
         session.fixture.guard()
-        results.append(session.fixture.page.evaluate("result", [field, value]))
-    clean = all(r["changes"] == opened and all(w == field for w in r["writes"]) for r in results)
+        results.append(session.fixture.page.evaluate("result", [field, value, prior]))
+    clean = all(r["retained"] and r["changes"] == opened
+                and all(w == field for w in r["writes"]) for r in results)
     return dict(
         target=field,
         action="edit" if value else "focus",

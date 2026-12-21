@@ -78,6 +78,17 @@ final class ExperienceTests: XCTestCase {
     XCTAssertEqual(map.reveal("Code", in: [a, other]), 0)
   }
 
+  func testAlreadyCompletedFieldsCanRemainVisibleAcrossRepeatedReveals() {
+    var map = ControlMap()
+    map.verifiedToggle(at: 0, from: [a], to: [openA, item])
+    map.verifiedToggle(at: 0, from: [openA, item], to: [a])
+    XCTAssertEqual(map.reveal("Code", in: [a, other]), 0)
+    map.verifiedToggle(at: 0, from: [a, other], to: [openA, other, item])
+    XCTAssertEqual(map.reveal("Code", in: [a, other]), 0)
+    map.verifiedToggle(at: 0, from: [a, other], to: [openA, item])
+    XCTAssertNil(map.reveal("Code", in: [a, other]))
+  }
+
   func testRejectsAmbiguousCausesAndUntrustedOutcomes() {
     var map = ControlMap()
     for opened in [

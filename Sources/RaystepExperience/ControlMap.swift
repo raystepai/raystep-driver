@@ -72,10 +72,14 @@ public struct ControlMap {
     let added = end.filter { start[$0.key] == nil }
     let removed = start.filter { end[$0.key] == nil }
     if !added.isEmpty && removed.isEmpty {
-      // A new outcome replaces a contradicted hypothesis immediately.
-      let confirmed = prior?.added == added && prior?.start == start && prior?.reversed == true
+      // Retain a confirmed rule only when its entire prediction came true.
+      // Already completed fields may remain visible throughout the change.
+      if let prior, prior.applying(to: start) == end {
+        rules[source] = prior
+        return
+      }
       if rules.count < 64 {
-        rules[source] = Rule(start: start, toggled: toggled, added: added, reversed: confirmed)
+        rules[source] = Rule(start: start, toggled: toggled, added: added)
       }
     } else if added.isEmpty, var prior, prior.added == removed, prior.start == end {
       prior.reversed = true

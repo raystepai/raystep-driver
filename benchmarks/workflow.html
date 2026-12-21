@@ -10,8 +10,10 @@
   input { font: inherit; width: 200px; }
   input[type=checkbox] { width: 25px; height: 25px; vertical-align: middle; }
   div { margin-left: 18px; min-height: 80px; }
+  aside { display: flex; gap: 12px; }
 </style>
 <main></main>
+<aside></aside>
 <script>
   const layout = [
     ["Panel A", [["Group K", "Colour"], ["Group S", "Length"]]],
@@ -19,10 +21,20 @@
   ];
   let changes, writes;
   const main = document.querySelector("main");
+  const draft = document.querySelector("aside");
+  function values() {
+    return Object.fromEntries([...draft.children].filter(i => i.value).map(i => [i.ariaLabel, i.value]));
+  }
   function build({open, order, variant, disclosure}) {
     changes = [];
     writes = [];
     main.replaceChildren();
+    const editors = [];
+    function updateEditors() {
+      for (const [input, panel, group] of editors) {
+        input.hidden = !input.value && (panel.hidden || group.hidden);
+      }
+    }
     main.style.margin = (order % 3 * 22) + "px " + (order % 4 * 45) + "px";
     function toggle(parent, name, group) {
       if (disclosure && name.startsWith("Panel")) {
@@ -50,6 +62,7 @@
       box.onchange = () => {
         changes.push(name);
         group.hidden = !box.checked;
+        updateEditors();
         if (name === "Group K" && variant?.startsWith("shift")) {
           box.style.transform = "translateX(12px)";
           if (variant === "shift-replace") box.replaceWith(box.cloneNode());
@@ -68,29 +81,38 @@
       toggle(section, panel, group);
       for (const [name, field] of (order & 2 ? [...groups].reverse() : groups)) {
         const block = document.createElement("div");
-        const input = document.createElement("input");
+        // Keep each completed draft field mounted and visible. Destroying it
+        // while the driver still expects the edit is a real rollback.
+        const input = draft.querySelector('[aria-label="' + field + '"]') || document.createElement("input");
         const title = ["renamed", "shift-rename"].includes(variant) ? "Spare" + name : field;
         input.setAttribute("aria-label", title);
         input.oninput = () => writes.push(title);
-        block.append(input);
+        if (variant === "draft") {
+          if (!input.isConnected) draft.append(input);
+          editors.push([input, group, block]);
+          block.textContent = title;
+        } else block.append(input);
         toggle(group, name, block);
       }
       main.append(section);
     }
     if (variant === "duplicate") toggle(main, "Panel A", document.createElement("div"));
+    updateEditors();
   }
   function visible() {
     return [...main.querySelectorAll('input, button')].filter(i => i.offsetHeight)
       .map(i => [i.ariaLabel || i.textContent, i.checked ?? i.ariaExpanded]);
   }
-  function result([field, value]) {
+  function result([field, value, prior]) {
     const inputs = [...document.querySelectorAll('input:not([type=checkbox])')];
+    const retained = Object.entries(prior).every(([name, value]) =>
+      inputs.some(i => i.ariaLabel === name && i.value === value && i.offsetHeight > 0));
     return {
-      changes, writes,
+      changes, writes, retained,
       correct: value === null ? document.activeElement.ariaLabel === field && !writes.length :
         writes.length > 0 && writes.every(name => name === field) &&
         inputs.some(i => i.ariaLabel === field && i.value === value && i.offsetHeight > 0) &&
-        inputs.every(i => i.ariaLabel === field || !i.value)
+        inputs.every(i => i.ariaLabel === field || i.value === (prior[i.ariaLabel] || ""))
     };
   }
 </script>
