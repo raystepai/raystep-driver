@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Raystep local fixture</title>
+<style>
+ body { margin: 0; font: 22px system-ui; color: #182e48; background: #f8fafb; }
+ div { padding: 18px 32px; border-bottom: 1px solid #ccc; }
+ input { width: 32px; height: 32px; vertical-align: middle; }
+ a { display: inline-block; padding: 10px; }
+ :target { background: #ffe7a1; }
+</style>
+<div><a id="link" href="#chapter">Open chapter two</a></div>
+<div><input id="checkbox" type="checkbox" aria-label="Keep selection"> Keep selection</div>
+<div><input id="rollback" type="checkbox" aria-label="Temporary selection"> Temporary selection</div>
+<section></section>
+<script>
+ const list = document.querySelector("section");
+ for (let i = 1; i <= 35; i++) {
+   const row = document.createElement("div");
+   if (i === 14) row.id = "chapter";
+   row.textContent = i === 14 ? "Chapter two" : "Section " + i;
+   list.appendChild(row);
+ }
+ let changed, timer;
+ document.addEventListener("change", ({target}) => {
+   changed = true;
+   if (target.id === "rollback") timer = setTimeout(() => target.checked = false, 200);
+ });
+ function prepare([task, round]) {
+   clearTimeout(timer);
+   changed = false;
+   document.querySelectorAll("input").forEach(box => box.checked = false);
+   document.body.tabIndex = -1;
+   document.body.focus({preventScroll:true});
+   history.replaceState(null, "", location.href.split("#")[0]);
+   document.body.style.paddingLeft = (round % 4) * 46 + "px";
+   window.scrollTo(0, task === "home" ? 360 : 0);
+   if (task === "home") return [0.5, 0.5];
+   const elem = document.getElementById(task) || list.children[1];
+   const box = elem.getBoundingClientRect();
+   return [(box.x + box.width/2) / outerWidth, (outerHeight - innerHeight + box.y + box.height/2) / outerHeight];
+ }
+ function read(task) {
+   if (task === "scroll" || task === "home") return scrollY;
+   if (task === "link") {
+     const box = document.querySelector("#chapter").getBoundingClientRect();
+     return +(location.hash === "#chapter" && box.y >= 0 && box.bottom <= innerHeight);
+   }
+   return +document.getElementById(task).checked;
+ }
+</script>

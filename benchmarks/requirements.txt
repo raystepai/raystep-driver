@@ -1,0 +1,12 @@
+# Optional Mac benchmark only, tested on Python 3.13.
+playwright==1.66.0
+pyobjc-framework-ApplicationServices==13.1
+pyobjc-framework-Quartz==13.1
+pyobjc-framework-ScreenCaptureKit==13.1
+pydantic==2.11.10
+pillow==13.0.0
+rfc8785==0.1.4
+google-re2==1.1.20261208
+fastapi==0.125.0
+httpx==0.29.0
+uvicorn==0.38.0

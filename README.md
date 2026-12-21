@@ -7,7 +7,7 @@
 
 **Give your script, app or agent control of one Mac window.** Raystep Driver reads the controls, checks them again before acting and tells you what it could verify. Use it from Swift, a terminal or an MCP client. No account, model key or Raystep app required.
 
-[First edit](#try-a-real-edit) · [Swift](#use-swift) · [Codex and Claude Code](#connect-an-agent) · [Commands](docs/protocol.md) · [Benchmarks](BENCHMARKS.md) · [Privacy](SECURITY.md)
+[First edit](#try-a-real-edit) · [Swift](#use-swift) · [Codex and Claude Code](#connect-an-agent) · [Commands](docs/protocol.md) · [Compare drivers](#how-do-the-drivers-compare) · [Privacy](SECURITY.md)
 
 ## Try a real edit
 
@@ -48,6 +48,41 @@ To have a second process check the document independently, run `swift scripts/be
 | `sent_unconfirmed` | Input may have arrived, but the effect is uncertain. | Stop. Inspect the window. A person must clear the pause locally. |
 
 A verified subject line can still disappear if a page resets its form. Raystep checks pending edits again before a follow-up action such as Save. Try the [reverting form](Examples/rollback.html). A button press alone never proves a message was sent.
+
+## How do the drivers compare?
+
+We tested Raystep Driver 0.1.0, cua-driver 0.81.1, Simulang 19.0.0 and NVIDIA NOCA at `ccf20b8` on the same local Chrome page. Each had to scroll down, return to the top, open a link and check a box. We read the page twice after every action. Background trials also required Finder to stay in front and the pointer to stay put.
+
+| Driver | Foreground | Median | Background | Median |
+| --- | ---: | ---: | ---: | ---: |
+| Raystep | 31/32 | 395 ms | 18/24 | 385 ms |
+| cua-driver | 32/32 | 294 ms | 24/24 | 447 ms |
+| Simulang | 32/32 | 266 ms | 22/24 | 299 ms |
+| NVIDIA NOCA | 30/32 | 454 ms | — | — |
+
+Medians cover reading the window and acting on the 29 foreground and 17 background attempts every participant passed. The timer includes the test harness operating Raystep’s approval panel. It excludes setup. We tested on one Mac. The NOCA adapter uses foreground input.
+
+Raystep missed one Home key and all six background scrolls. It flagged each miss as unconfirmed. Simulang reached the right page state on all 24 background tasks. The pointer moved during two of them, and we couldn’t determine why.
+
+**What if the page undoes a click?** A separate checkbox reset itself after 200 ms. Raystep returned `sent_unconfirmed` on all 14 reversals and `verified` on all 14 ordinary checkbox trials. The other adapters returned normally on the reversals. A normal return can mean the driver sent the click, even if the page later undid it.
+
+<details>
+<summary>Earlier comparison across 149 websites in Chrome and Safari</summary>
+
+Each driver attempted the same 659 browser actions. NVIDIA NOCA completed the most. Raystep had the lowest median driver time on the 585 actions all four completed.
+
+| Driver | Passed | Success rate | Median on shared successes |
+| --- | ---: | ---: | ---: |
+| Raystep | 597/659 | 90.6% | 224 ms |
+| cua-driver | 597/659 | 90.6% | 330 ms |
+| Simulang | 595/659 | 90.3% | 406 ms |
+| NVIDIA NOCA | 599/659 | 90.9% | 420 ms |
+
+This study predates v0.1.0. Raystep ran in the test app and the other drivers used local adapters, which can add overhead. These times cannot predict standalone CLI performance. [See the method and misses](BENCHMARKS.md#earlier-study-across-149-websites).
+
+</details>
+
+[Full results and limits](BENCHMARKS.md) · [Reproduce the test](benchmarks/README.md) · [Download the trials](benchmarks/results/standalone.csv)
 
 ## Connect an agent
 

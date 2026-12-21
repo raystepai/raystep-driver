@@ -1,0 +1,13 @@
+mode,round,task,driver,order,response,read_ms,send_ms,adapter_ms,first,second,changed,focus,pointer
+background,1,scroll,raystep,1,sent_unconfirmed,136,201,4552,0,0,0,1,1
+background,1,home,raystep,1,sent_unconfirmed,167,234,4595,0,0,0,1,1
+background,1,link,raystep,1,sent_unconfirmed,150,226,4537,1,1,0,1,1
+background,1,checkbox,raystep,1,verified,145,1334,5634,1,1,1,1,1
+background,1,rollback,raystep,1,sent_unconfirmed,154,1686,6003,0,0,1,1,1
+background,1,scroll,cua,2,returned,153,229,387,461.5,461.5,0,1,1
+background,1,home,cua,2,returned,93,29,127,0,0,0,1,1
+background,1,link,cua,2,returned,261,393,659,1,1,0,1,1
+background,1,checkbox,cua,2,returned,86,367,460,1,1,1,1,1
+background,1,rollback,cua,2,returned,169,367,542,0,0,1,1,1
+background,1,scroll,simulang,3,returned,215,12,229,240,240,0,1,1
+background,1,home,simulang,3,returned,238,10,252,0,0,0,0,1
