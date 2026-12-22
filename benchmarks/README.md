@@ -66,6 +66,30 @@ python3 benchmarks/score.py both.csv
 
 The published run uses the completed foreground block from the first launch and a new background block. We retained [the interrupted rows](results/interrupted.csv) separately. They play no part in the scores.
 
+### Include the Raystep 2.0 experiment
+
+Use the same Mac, permissions, pinned drivers and environment variables above. Keep `RAYSTEP_DRIVER` pointed at 0.1.0. Build the second binary from this checkout. The following commands take over the desktop using only local test windows. Use a fresh output path for each run.
+
+```sh
+swift build -c release --product raystep-driver
+export RAYSTEP_2_DRIVER="$(swift build -c release --show-bin-path)/raystep-driver"
+"$RAYSTEP_2_DRIVER" doctor
+py="$lab/venv/bin/python"
+"$py" benchmarks/run.py --run --raystep-2 "$lab/ordinary.csv"
+"$py" benchmarks/run.py --run --raystep-2 --page-focus "$lab/focused.csv"
+"$py" benchmarks/check_workflow.py --run
+"$py" benchmarks/check_native.py --run
+"$py" -m playwright install webkit
+"$py" benchmarks/check_workflow.py --run --webkit
+"$py" benchmarks/workflow.py --run "$lab/workflow.csv"
+"$py" benchmarks/workflow.py --run --shortcut "$lab/shortcut.csv"
+for run in ordinary focused workflow shortcut; do
+    "$py" benchmarks/score.py "$lab/$run.csv"
+done
+```
+
+The experiment adds one participant in each mode. Before the first observation, `--page-focus` brings the local page forward, runs its normal setup and verifies that keyboard focus is inside the web area. Keep that run separate. The [workflow experiment](RAYSTEP-2.md) reuses a session within each block, includes teaching costs and checks outcomes directly in [a second local form](workflow.html). Its optional `--shortcut` run adds a client of the released driver that remembers the names revealed by each successful press. It starts without a route and pays for its own search.
+
 ## What the adapters do
 
 | Driver | Interface and settings |

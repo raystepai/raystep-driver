@@ -1,0 +1,31 @@
+block,arm,phase,case,target,actions,hints,first,second,clean,verified,ms
+1,search,test,1,Colour,4,0,1,1,1,1,2266
+1,search,test,2,Length,7,0,1,1,1,1,4299
+1,search,test,3,Weight,7,0,1,1,1,1,4188
+1,search,test,4,Height,4,0,1,1,1,1,2191
+1,search,test,5,Colour,7,0,1,1,1,1,4128
+1,search,test,6,Length,4,0,1,1,1,1,2263
+1,search,test,7,Weight,4,0,1,1,1,1,2190
+1,search,test,8,Height,7,0,1,1,1,1,4407
+1,script,test,1,Colour,3,0,1,1,1,1,1578
+1,script,test,2,Length,3,0,1,1,1,1,1558
+1,script,test,3,Weight,3,0,1,1,1,1,1550
+1,script,test,4,Height,3,0,1,1,1,1,1528
+1,script,test,5,Colour,3,0,1,1,1,1,1539
+1,script,test,6,Length,3,0,1,1,1,1,1538
+1,script,test,7,Weight,3,0,1,1,1,1,1537
+1,script,test,8,Height,3,0,1,1,1,1,1542
+1,learn,train,1,Panel A,2,0,1,1,1,1,1375
+1,learn,train,2,Panel B,2,0,1,1,1,1,1394
+1,learn,train,3,Group K,2,0,1,1,1,1,1360
+1,learn,train,4,Group S,2,0,1,1,1,1,1391
+1,learn,train,5,Group V,2,0,1,1,1,1,1344
+1,learn,train,6,Group R,2,0,1,1,1,1,1349
+1,learn,test,1,Colour,3,2,1,1,1,1,1517
+1,learn,test,2,Length,3,2,1,1,1,1,1511
+1,learn,test,3,Weight,3,2,1,1,1,1,1487
+1,learn,test,4,Height,3,2,1,1,1,1,1544
+1,learn,test,5,Colour,3,2,1,1,1,1,1483
+1,learn,test,6,Length,3,2,1,1,1,1,1555
+1,learn,test,7,Weight,3,2,1,1,1,1,1560
+1,learn,test,8,Height,3,2,1,1,1,1,1588

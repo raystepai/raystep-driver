@@ -164,16 +164,31 @@ class Fixture:
             None,
         )
 
-    def guard(self):
+    def guard(self, *, picker=None):
         win = self.window()
         require(
-            front() == self.expected
-            and win
+            win
             and win["kCGWindowNumber"] == self.wid
             and win["kCGWindowBounds"] == self.bounds
             and self.page.url.split("#")[0] == self.url,
-            "Stop. The fixture, foreground app or selected document changed.",
+            "Stop. The fixture window or selected document changed.",
         )
+        active = front()
+        if picker is not None and active in (None, picker):
+            # A menu in our nonactivating picker can still own AX focus.
+            # Never bring a window forward or retry an action.
+            def ready():
+                app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+                require(app and app.processIdentifier() == self.expected,
+                        "Stop. The foreground app changed during selection.")
+                focus = front()
+                require(focus in (None, picker, self.expected), "Stop. Another app took focus.")
+                return focus == self.expected
+
+            local_review.wait(ready, timeout=0.25)
+            print("Picker released focus before measurement", flush=True)
+            return self.guard()
+        require(active == self.expected, "Stop. The foreground app changed.")
 
     def focus_page(self):
         """Optional keyboard-focus control, once before the rotation and outside scoring."""
@@ -222,7 +237,7 @@ def raystep(child, fixture, foreground, task, x, y):
         command, label = "key home", "Key “home”"
     else:
         command, label = "click " + point, "Click at " + point.replace(" ", ", ")
-    fixture.guard()
+    fixture.guard(picker=child.pid)
     start = time.perf_counter()
     send(child, dict(tool="observe", image=True))
     view = receive(child)

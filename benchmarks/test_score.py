@@ -13,15 +13,27 @@ from score import (
     standalone_table,
     website_diagnostics,
     website_table,
+    workflows,
 )
 
 
 class TestScores(unittest.TestCase):
-    def test_learning_reports_the_cost_of_training_and_the_same_held_out_cases(self):
-        from score import workflows
+    def test_single_opening_shortcut_is_charged_for_its_own_discovery(self):
+        trials = read(Path(__file__).parent / "results/raystep-2/workflow.csv")
+        shortcut = [dict(r, arm="shortcut", hints="2" if r["action"] == "edit" else "0")
+                    for r in trials if r["arm"] == "search"]
+        scores = workflows(trials + shortcut)
+        self.assertEqual(scores["shortcut"]["actions"], scores["search"]["actions"])
+        self.assertEqual(scores["shortcut"]["train_actions"], 0)
+        self.assertEqual(scores["shortcut"]["hints"], 24)
+        with self.assertRaises(ValueError):
+            workflows(trials + shortcut[:-1])
+        with self.assertRaises(ValueError):
+            workflows(trials + shortcut + [dict(trials[-1], phase="train", arm="shortcut")])
 
+    def test_learning_reports_the_cost_of_training_and_the_same_held_out_cases(self):
         rows = [
-            dict(arm=arm, case=str(i), block="1", phase="test", actions="3", target=str(i),
+            dict(arm=arm, case=str(i), block="1", phase="test", actions="3", target=str((i-1) % 4),
                  hints="2" if arm == "learn" else "0",
                  first="1", second="1", clean="1", verified="1", ms="1200")
             for arm in ("search", "script", "learn")
@@ -125,6 +137,26 @@ class TestScores(unittest.TestCase):
         with self.assertRaises(ValueError):
             fixture(rows, "foreground")
 
+    def test_repeated_work_includes_training_and_distinct_edits(self):
+        folder = Path(__file__).resolve().parent
+        doc = (folder / "RAYSTEP-2.md").read_text()
+        for name, n in (("workflow", 90), ("shortcut", 152)):
+            rows = read(folder / f"results/raystep-2/{name}.csv")
+            self.assertEqual(len(rows), n)
+            for result in workflows(rows).values():
+                self.assertIn(
+                    f"| {result['passed']}/{result['total']} | {result['actions']} | "
+                    f"{result['train_actions']} | {result['median_ms']:,g} ms | "
+                    f"{(result['test_ms'] + result['train_ms']) / 1000:.2f} s |", doc,
+                )
+        # Agreement across all arms is insufficient if the second visit
+        # isn't really an edit of the original field.
+        for change in ({"action": "focus"}, {"target": "Spare"}):
+            with self.assertRaises(ValueError):
+                workflows([dict(r, **change) if r["action"] == "edit" else r for r in rows])
+        with self.assertRaises(ValueError):
+            workflows([dict(r, target="Same field") if r["phase"] == "test" else r for r in rows])
+
     def test_published_tables_match_the_checked_in_observations(self):
         root = Path(__file__).resolve().parents[1]
         data = root / "benchmarks/results"
@@ -135,6 +167,13 @@ class TestScores(unittest.TestCase):
             doc = (root / path).read_text()
             self.assertIn(standalone_table(rows), doc)
             self.assertIn(website_table(old), doc)
+        experiment = (root / "benchmarks/RAYSTEP-2.md").read_text()
+        for setup in ("ordinary", "focused"):
+            trials = read(data / "raystep-2" / (setup + ".csv"))
+            self.assertEqual(len(trials), 410)
+            self.assertIn(standalone_table(trials), experiment)
+            self.assertEqual({r.get("start", "original") for r in trials},
+                             {"page" if setup == "focused" else "original"})
 
     def test_website_caveats_come_from_matched_groups(self):
         data = read(Path(__file__).parent / "results/browser-2026-12.csv")

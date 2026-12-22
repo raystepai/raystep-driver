@@ -55,7 +55,8 @@ class Session:
             request["seek"] = field
         send(self.child, request)
         view = receive(self.child)
-        require("controls" in view and not view["needsReview"], "No current view")
+        require(not view.get("needsReview"), "A previous action requires local review")
+        require("controls" in view and view.get("needsReview") is False, "No current view")
         self.fixture.guard()
         return view
 
@@ -169,7 +170,9 @@ def exercise(session, arm, case, block):
         actions += 1
         if not item["editable"]:
             opened.append(item["label"].partition(" ")[2])
-        if session.act(view, item, value) != "verified":
+        status = session.act(view, item, value)
+        if status != "verified":
+            print("Unverified action", block, arm, case, item["label"], status, flush=True)
             break
         if item["editable"]:
             sent = True

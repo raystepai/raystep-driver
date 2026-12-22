@@ -51,6 +51,8 @@ A verified subject line can still disappear if a page resets its form. Raystep c
 
 ## How do the drivers compare?
 
+The [Raystep 2.0 experiment](benchmarks/RAYSTEP-2.md) adds a separate entry to the comparison. It tests whether remembering verified changes in a window helps with repeated tasks. Run `session-2` to try it. Standard sessions and MCP keep the original protocol.
+
 We tested Raystep Driver 0.1.0, cua-driver 0.81.1, Simulang 19.0.0 and NVIDIA NOCA at `ccf20b8` on the same local Chrome page. Each had to scroll down, return to the top, open a link and check a box. We read the page twice after every action. Background trials also required Finder to stay in front and the pointer to stay put.
 
 | Driver | Foreground | Median | Background | Median |

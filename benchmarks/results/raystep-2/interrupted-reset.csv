@@ -1,0 +1,58 @@
+block,arm,phase,case,target,action,actions,hints,first,second,clean,verified,ms,load_1m
+1,search,test,1,Colour,focus,4,0,1,1,1,1,2400,17.23
+1,search,test,2,Length,focus,7,0,1,1,1,1,4343,16.65
+1,search,test,3,Weight,focus,7,0,1,1,1,1,4344,15.96
+1,search,test,4,Height,focus,4,0,1,1,1,1,2357,15.4
+1,search,test,5,Colour,edit,7,0,1,1,1,1,4457,15.13
+1,search,test,6,Length,edit,1,0,0,0,0,0,165,15.13
+1,search,test,7,Weight,edit,1,0,0,0,0,0,191,15.13
+1,search,test,8,Height,edit,1,0,0,0,0,0,164,14.56
+1,script,test,1,Colour,focus,3,0,1,1,1,1,1528,13.87
+1,script,test,2,Length,focus,3,0,1,1,1,1,1467,13.32
+1,script,test,3,Weight,focus,3,0,1,1,1,1,1453,13.32
+1,script,test,4,Height,focus,3,0,1,1,1,1,1492,13.05
+1,script,test,5,Colour,edit,3,0,1,1,1,1,1568,13.05
+1,script,test,6,Length,edit,1,0,0,0,0,0,193,13.05
+1,script,test,7,Weight,edit,1,0,0,0,0,0,181,12.41
+1,script,test,8,Height,edit,1,0,0,0,0,0,163,12.41
+1,learn,train,1,Panel A,toggle,2,0,1,1,1,1,1370,11.74
+1,learn,train,2,Panel B,toggle,2,0,1,1,1,1,1328,10.96
+1,learn,train,3,Group K,toggle,2,0,1,1,1,1,1374,10.96
+1,learn,train,4,Group S,toggle,2,0,1,1,1,1,1353,10.96
+1,learn,train,5,Group V,toggle,2,0,1,1,1,1,1362,10.24
+1,learn,train,6,Group R,toggle,2,0,1,1,1,1,1330,10.24
+1,learn,test,1,Colour,focus,3,2,1,1,1,1,1463,10.24
+1,learn,test,2,Length,focus,3,2,1,1,1,1,1492,9.66
+1,learn,test,3,Weight,focus,3,2,1,1,1,1,1452,9.66
+1,learn,test,4,Height,focus,3,2,1,1,1,1,1451,9.85
+1,learn,test,5,Colour,edit,3,2,1,1,1,1,1616,9.85
+1,learn,test,6,Length,edit,1,1,0,0,0,0,170,9.06
+1,learn,test,7,Weight,edit,1,1,0,0,0,0,190,9.06
+1,learn,test,8,Height,edit,1,1,0,0,0,0,166,9.06
+2,script,test,1,Colour,focus,3,0,1,1,1,1,1533,8.29
+2,script,test,2,Length,focus,3,0,1,1,1,1,1468,8.29
+2,script,test,3,Weight,focus,3,0,1,1,1,1,1441,8.43
+2,script,test,4,Height,focus,3,0,1,1,1,1,1517,8.43
+2,script,test,5,Colour,edit,3,0,1,1,1,1,1508,8.07
+2,script,test,6,Length,edit,1,0,0,0,0,0,152,8.07
+2,script,test,7,Weight,edit,1,0,0,0,0,0,149,8.07
+2,script,test,8,Height,edit,1,0,0,0,0,0,154,8.07
+2,learn,train,1,Panel A,toggle,2,0,1,1,1,1,1340,7.85
+2,learn,train,2,Panel B,toggle,2,0,1,1,1,1,1302,7.85
+2,learn,train,3,Group K,toggle,2,0,1,1,1,1,1296,7.85
+2,learn,train,4,Group S,toggle,2,0,1,1,1,1,1286,7.85
+2,learn,train,5,Group V,toggle,2,0,1,1,1,1,1310,8.02
+2,learn,train,6,Group R,toggle,2,0,1,1,1,1,1378,8.02
+2,learn,test,1,Colour,focus,3,2,1,1,1,1,1534,8.18
+2,learn,test,2,Length,focus,3,2,1,1,1,1,1500,8.18
+2,learn,test,3,Weight,focus,3,2,1,1,1,1,1490,7.76
+2,learn,test,4,Height,focus,3,2,1,1,1,1,1532,7.76
+2,learn,test,5,Colour,edit,3,2,1,1,1,1,1551,7.22
+2,learn,test,6,Length,edit,1,1,0,0,0,0,187,7.22
+2,learn,test,7,Weight,edit,1,1,0,0,0,0,183,7.22
+2,learn,test,8,Height,edit,1,1,0,0,0,0,175,7.22
+2,search,test,1,Colour,focus,4,0,1,1,1,1,2184,6.4
+2,search,test,2,Length,focus,7,0,1,1,1,1,4091,6.05
+2,search,test,3,Weight,focus,7,0,1,1,1,1,4208,6.37
+2,search,test,4,Height,focus,4,0,1,1,1,1,2126,6.02
+2,search,test,5,Colour,edit,4,0,0,0,1,0,2650,6.02

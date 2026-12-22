@@ -16,6 +16,20 @@ The first observation opens the picker on the Mac. An observation contains a UUI
 
 A new observation invalidates the previous one. An accepted action request consumes its view even if the user denies it. Handle an `error` response or any outcome other than `verified` by stopping the sequence. After uncertain input the user can inspect the result and click **I checked the result**. Get a new view after that. Never replay the previous command automatically.
 
+## Raystep 2.0 experiment
+
+Start `raystep-driver session-2` to enable a temporary map for one shared document. You can ask for a named field in an observation.
+
+```json
+{"tool":"observe","seek":"Postal code"}
+```
+
+If the requested field is hidden, the optional `reveal` number points to one current control. For example, the driver may have seen that expanding “Delivery options” revealed the field and collapsing it hid the field again. This hint describes a past observation. It carries no permission to act. A checkbox can change a real setting. Ask before changing it, submit a separate reviewed action using the latest view, and observe the result again.
+
+The map learns from checked actions that the driver verified in both directions. It can suggest the first step of a longer path and will reconsider on each observation. It stays silent on a missing prerequisite, a duplicate name or competing routes. Stopping the session discards the map. Normal `session` and MCP reject `seek`.
+
+In Swift use `DriverSession.selectWindow(learning: true)` and `session.observe(seeking: "Postal code")`. See [measurement and limits](../benchmarks/RAYSTEP-2.md).
+
 ## MCP
 
 Start `raystep-driver mcp` as a stdio subprocess. Standard output carries JSON-RPC messages only. The server negotiates MCP versions through 2025-11-25. Use `tools/list` for the schemas. The following are the arguments to `tools/call` after initialization.
