@@ -4,6 +4,26 @@
 
 We ran these studies ourselves. Each measures scripted input on one Mac. No AI planner or model calls were involved. The CSV files include misses and the responses we received.
 
+## Mac app integration with 0.2.0
+
+On 22 December 2026 we compared the Mac app's checked input path before and after it imported [Raystep Driver 0.2.0](https://github.com/raystepai/raystep-driver/releases/tag/v0.2.0). We ran the same scripts on one Apple silicon Mac with macOS 27.0.1. Both builds completed 61/71 tasks. Times below are medians of successful attempts. With one small run per build, we can't infer a speed change from these differences.
+
+| Task | Before | Median | With 0.2.0 | Median |
+| --- | ---: | ---: | ---: | ---: |
+| Everyday tasks | 12/12 | 549 ms | 12/12 | 564 ms |
+| Caret placement | 5/5 | 440 ms | 5/5 | 477 ms |
+| Browser with part of the page visible | 6/6 | 696.5 ms | 6/6 | 703 ms |
+| Foreground controls | 8/8 | 469 ms | 8/8 | 550.5 ms |
+| Background surfaces | 2/4 | 987.5 ms | 2/4 | 932 ms |
+| Foreground writing | 14/18 | 370.5 ms | 14/18 | 375.5 ms |
+| Background writing | 14/18 | 480 ms | 14/18 | 478.5 ms |
+
+Both builds missed two background drawing tasks and eight suggestion checks. The text arrived, but the pages waited for a key release. A synthetic release can reach another control if focus changes.
+
+We kept 15 adversarial form trials per build separate. In one run, `staleEdit` changed the second field while the app filled the first. The driver test preapproved each individual edit. It saved the requested value over the intervening change, so a matching final value alone would have been a misleading success. We give it no credit. The app's grouped tool path preserved all four intervening changes in [eight separate replays](https://raystep.ai/static/grouped-edits-20261222.csv), filled two blank forms and kept both existing values after we declined replacement.
+
+To check the table, download the [366 observations](https://raystep.ai/static/driver-import-20261222.csv). Use phases `initial` for the original app and `pinned` for `driver-0.2.0`, excluding `local-import` and `forms`. The file includes the intermediate build and additional writing trials. Two interrupted setup attempts produced no action rows. The earlier four-driver comparison below still uses 0.1.0.
+
 ## Standalone drivers on a local page
 
 We ran [Raystep Driver 0.1.0](https://github.com/raystepai/raystep-driver/releases/tag/v0.1.0), cua-driver 0.81.1, Simulang 19.0.0 and NVIDIA NOCA at `ccf20b8` on 21 December 2026. The machine was an Apple M5 Pro with macOS 27.0.1 and Chrome 159.0.8154.112. [Driver versions, adapters and commands](benchmarks/README.md#what-the-adapters-do) are available with the data.
