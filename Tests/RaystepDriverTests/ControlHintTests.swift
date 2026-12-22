@@ -35,6 +35,29 @@ final class ControlHintTests: XCTestCase {
     XCTAssertNil(Frame.singleBox(at: point, among: []))
   }
 
+  func testPageHintsFollowTheRevealedEdgeWithoutMixingInBrowserChrome() {
+    let page = CGRect(x: 80, y: 190, width: 900, height: 600)
+    let row = CGRect(x: 444, y: 230, width: 48, height: 30)
+    let items = [
+      ("AXButton Window tools", row.offsetBy(dx: 0, dy: -80)),
+      ("AXLink First", row),
+      ("AXButton View", row.offsetBy(dx: 0, dy: 114)),
+      ("AXButton View", row.offsetBy(dx: 0, dy: 417)),
+      ("AXLink Continue", row.offsetBy(dx: 466, dy: 518)),
+      ("AXButton Cut off", row.offsetBy(dx: 0, dy: 532)),
+      ("AXLink Help", row.offsetBy(dx: -338, dy: 301)),
+    ]
+    func order(_ edge: CGRectEdge, at point: CGPoint? = nil) -> [Int] {
+      Frame.pageOrder(items, in: page, near: point, edge: edge)
+    }
+    XCTAssertEqual(order(.maxYEdge), [4, 3, 6, 1, 2])
+    XCTAssertEqual(order(.minYEdge), [1, 2, 6, 4, 3])
+    XCTAssertEqual(order(.minXEdge).first, 6)
+    XCTAssertEqual(order(.maxXEdge).first, 4)
+    XCTAssertEqual(order(.maxYEdge, at: row.origin).first, 1)
+    XCTAssertTrue(order(.maxYEdge, at: .zero).isEmpty)
+  }
+
   func testTheWholeControlMustClearTheMaskMargin() {
     let outer = CGRect(x: 700, y: 22, width: 44, height: 44)
     var frame = Frame(jpeg: Data(), bounds: CGRect(x: 0, y: 0, width: 800, height: 600),

@@ -146,12 +146,12 @@ import Vision
     return index
   }
 
-  /// Keep page controls distinct from browser controls. Without a particular
-  /// location, offer one of each name before repeating an entire row of buttons.
+  /// An explicit location takes precedence over the newly exposed edge.
+  /// Otherwise offer one of each name before repeating a whole row of buttons.
   static func pageOrder(
-    _ choices: [(String, CGRect)], in area: CGRect, near point: CGPoint?
+    _ choices: [(String, CGRect)], in area: CGRect, near point: CGPoint?, edge: CGRectEdge? = nil
   ) -> [Int] {
-    let candidates = choices.indices.filter {
+    var candidates = choices.indices.filter {
       let box = choices[$0].1
       return box.hasTargetArea && area.contains(box)
     }
@@ -164,6 +164,19 @@ import Vision
       }
       return candidates.sorted { distance($0) < distance($1) }
     }
+    if let edge {
+      func distance(_ index: Int) -> CGFloat {
+        let box = choices[index].1
+        switch edge {
+        case .minXEdge: return box.midX - area.minX
+        case .maxXEdge: return area.maxX - box.midX
+        case .minYEdge: return box.midY - area.minY
+        case .maxYEdge: return area.maxY - box.midY
+        @unknown default: return 0
+        }
+      }
+      candidates.sort { distance($0) < distance($1) }
+    }
     var seen = Set<String>()
     let unique = candidates.filter { seen.insert(ControlLabel.normalized(choices[$0].0)).inserted }
     let first = Set(unique)
@@ -172,9 +185,9 @@ import Vision
 
   /// Read-only suggestions from the active document. A location changes the
   /// order of the list, never which control an action resolves to.
-  @MainActor public func pageSuggestions(near point: CGPoint?, limit: Int) -> [Int] {
+  @MainActor public func pageSuggestions(near point: CGPoint?, limit: Int, edge: CGRectEdge? = nil) -> [Int] {
     guard limit > 0, let page = DocumentReadback(self) else { return [] }
-    let order = Self.pageOrder(controls.map { ($0.label, $0.rect) }, in: page.area, near: point)
+    let order = Self.pageOrder(controls.map { ($0.label, $0.rect) }, in: page.area, near: point, edge: edge)
     var result = [Int]()
     let deadline = ContinuousClock.now + .milliseconds(60)
     for index in order {
