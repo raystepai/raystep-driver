@@ -51,6 +51,8 @@ A verified subject line can still disappear if a page resets its form. Raystep c
 
 ## How do the drivers compare?
 
+The Mac app completed **61 of 71** scripted tasks both before and after importing 0.2.0. [See the timings, ten misses and separate form checks](BENCHMARKS.md#mac-app-integration-with-020). The [Research articles](https://raystep.ai/research) cover the experiments behind the driver.
+
 We tested Raystep Driver 0.1.0, cua-driver 0.81.1, Simulang 19.0.0 and NVIDIA NOCA at `ccf20b8` on the same local Chrome page. Each had to scroll down, return to the top, open a link and check a box. We read the page twice after every action. Background trials also required Finder to stay in front and the pointer to stay put.
 
 | Driver | Foreground | Median | Background | Median |
