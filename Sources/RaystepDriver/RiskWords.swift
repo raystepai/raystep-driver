@@ -69,6 +69,24 @@ public enum RiskWords {
 }
 
 extension Step {
+  public static let editableRoles: Set<String> = ["axtextfield", "axtextarea", "axcombobox"]
+  /// Keys that move focus or a selection, and in an editor can insert a tab or change a value.
+  public static let focusKeys: Set<String> = ["tab", "shift+tab", "up", "down", "left", "right"]
+
+  /// A word like “buy” may be the subject of an edit. Require a known
+  /// editor or a cell the caller has independently verified as empty.
+  public func drafting(in control: String, emptyCell: Bool = false) -> Bool {
+    if op == .double { return emptyCell }
+    guard op == .type || op == .focus || (op == .key && Self.focusKeys.contains(text ?? ""))
+    else { return false }
+    if emptyCell && (control.isEmpty || control.hasPrefix("AXCell ")) { return true }
+    let parts = control.split(separator: " ", maxSplits: 1)
+    guard let role = parts.first, Self.editableRoles.contains(role.lowercased()) else { return false }
+    guard parts.count == 2 else { return emptyCell }
+    let field = String(parts[1]).trimmingCharacters(in: .whitespaces)
+    return !field.isEmpty && !ControlLabel.protectedField(field) && !CaptureScope.sensitiveLabel(field)
+  }
+
   /// Keys that can send, submit, delete or close something. Space presses a focused button.
   private static let harmfulKeyNames: Set<String> = [
     "return", "enter", "delete", "forwarddelete", "backspace", "space",
@@ -76,13 +94,32 @@ extension Step {
   private static let harmfulChords: Set<String> = [
     "cmd+w", "cmd+shift+w", "cmd+shift+d", "cmd+option+esc",
   ]
-  /// What every level asks about: sending, deleting, paying, sharing or credentials by name, a
-  /// step already flagged for review, and keys that submit, delete or close. Typed text can't
-  /// hold a line break at all: step validation refuses it.
+  public func flagged(_ control: String) -> Bool {
+    if reviewReason != nil || RiskWords.risky(control + " " + (text ?? ""), drafting: drafting(in: control))
+    { return true }
+    guard [.press, .click, .double].contains(op) else { return false }
+    // Accessibility and visual recognition can both supply a label. Keep
+    // them separate so a second label cannot hide the end of “Check out”.
+    func checkout(_ label: String) -> Bool {
+      ControlLabel.normalized(label).contains(
+        #/\b(?:place (?:(?:my|your|the) )?order|order now|check out(?:$| (?:now|securely|with|as))|make (?:a )?payment)\b/#)
+    }
+    return Self.permissionChoice(control) || checkout(control) || text.map(checkout) == true
+  }
+
+  /// All levels ask about flagged actions and keys that can submit, delete or close.
   public func harmful(control: String = "") -> Bool {
-    if reviewReason != nil || RiskWords.risky(control + " " + (text ?? "")) { return true }
+    if flagged(control) { return true }
     guard op == .key, let chord = text?.lowercased() else { return false }
     let key = chord.split(separator: "+").last.map(String.init) ?? chord
     return Self.harmfulKeyNames.contains(key) || Self.harmfulChords.contains(chord)
+  }
+
+  /// Refusing a permission can persist just like granting it. Match the
+  /// action on a control, not a word in a search, article or dictated text.
+  public static func permissionChoice(_ control: String) -> Bool {
+    let label = ControlLabel.normalized(control)
+    return label.contains(
+      #/^ax(?:button|menuitem|radiobutton|checkbox|link|popupbutton) (?:always )?(?:allow|block|deny|grant|revoke|(?:reset|change|remove) (?:all )?permissions?)\b/#)
   }
 }

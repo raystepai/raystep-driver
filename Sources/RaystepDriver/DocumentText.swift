@@ -1,0 +1,149 @@
+import CoreGraphics
+import Foundation
+
+/// Words read from a redacted screenshot. Never use these as control
+/// references. Restrict the result to the shared document before grouping
+/// by line so a browser toolbar or a different window can't fill the excerpt.
+public struct DocumentText {
+  public struct Line: Sendable {
+    public let text: String
+    /// Vision coordinates, normalized with the origin at the lower left.
+    public let box: CGRect
+    public init(_ text: String, box: CGRect) {
+      self.text = text
+      self.box = box
+    }
+
+    /// Vision uses the lower left of its input. A crop is measured
+    /// from the upper left of the original image, in image pixels.
+    public func uncropped(from crop: CGRect, image: CGSize) -> Line {
+      Line(text, box: CGRect(
+        x: (crop.minX + box.minX * crop.width) / image.width,
+        y: (image.height - crop.maxY + box.minY * crop.height) / image.height,
+        width: box.width * crop.width / image.width, height: box.height * crop.height / image.height))
+    }
+
+    fileprivate func bounds(in image: CGRect) -> CGRect {
+      CGRect(
+        x: image.minX + image.width * box.minX, y: image.minY + image.height * (1 - box.maxY),
+        width: image.width * box.width, height: image.height * box.height)
+    }
+  }
+
+  /// A second reading can veto a visual click, never supply its position.
+  /// Missing text isn't evidence either way. Only an exact match elsewhere
+  /// or several matches contradict the first reader's unique label.
+  public static func conflicts(with click: Step, in lines: [Line]) -> Bool {
+    guard click.op == .click, let text = click.text, !text.isEmpty,
+      let x = click.x, let y = click.y else { return false }
+    let point = CGPoint(x: CGFloat(x) / 1000, y: 1 - CGFloat(y) / 1000)
+    var seen = false
+    for line in lines where line.text.caseInsensitiveCompare(text) == .orderedSame {
+      // Allow for the rounded click and small differences in glyph bounds.
+      if seen || !line.box.insetBy(dx: -0.002, dy: -0.003).contains(point) { return true }
+      seen = true
+    }
+    return false
+  }
+
+  private let rows: [[Line]]
+
+  public init(_ lines: [Line], image: CGRect, page: CGRect, masks: [CGRect]) {
+    let content = image.intersection(page)
+    let visible = lines.filter { line in
+      let rect = line.bounds(in: image)
+      return !rect.isEmpty && content.contains(rect) && !masks.contains(where: rect.intersects)
+        && !line.text.isEmpty && !CaptureScope.sensitiveLabel(line.text)
+    }.sorted { $0.box.midY > $1.box.midY }
+    var result = [[Line]]()
+    for line in visible {
+      if let anchor = result.last?.first?.box,
+        abs(anchor.midY - line.box.midY) <= 0.52 * min(anchor.height, line.box.height)
+      {
+        result[result.count - 1].append(line)
+      } else {
+        result.append([line])
+      }
+    }
+    rows = result.map { $0.sorted { $0.box.minX < $1.box.minX } }
+  }
+
+  public var excerpt: String {
+    let text = rows.map { $0.map(\.text).joined(separator: " | ") }.joined(separator: "\n")
+    return String(text.prefix(480))
+  }
+
+  public struct Cell {
+    public let text: String
+    public let box, extent: CGRect
+
+    /// An editor may have expanded across a neighbour. Only follow
+    /// a verified editor starting inside this cell, by at most one width.
+    public init(_ text: String, in box: CGRect, editor: CGRect) {
+      self.text = text
+      self.box = box
+      if box.contains(CGPoint(x: editor.minX, y: editor.midY)), editor.minX < box.midX,
+        editor.maxX > box.maxX, editor.maxX <= box.maxX + box.width
+      {
+        extent = CGRect(x: box.minX, y: box.minY, width: editor.maxX - box.minX, height: box.height)
+      } else {
+        extent = box
+      }
+    }
+  }
+
+  /// Vision can round the left edge of text a fraction past a cell's
+  /// border after resizing. Keep page and privacy bounds strict. Within
+  /// the document require one exact reading centred in the original cell.
+  public func confirms(_ entry: Cell, image: CGRect) -> Bool {
+    let cell = entry.box
+    let margin = min(2, cell.height / 10, cell.width / 10)
+    let limit = cell.insetBy(dx: -margin, dy: -margin)
+    var found = false
+    for line in rows.joined() {
+      let rect = line.bounds(in: image)
+      guard cell.contains(CGPoint(x: rect.midX, y: rect.midY)) else { continue }
+      let anchored = rect.minX <= cell.minX + min(8, cell.width / 8)
+        && entry.extent.insetBy(dx: -margin, dy: -margin).contains(rect)
+      guard !found, limit.contains(rect) || anchored, line.text == entry.text else { return false }
+      found = true
+    }
+    return found
+  }
+}
+
+/// The first recognition in a new build can take many seconds. Only run
+/// one local request at a time. If a call moves on, discard the late result
+/// instead of returning text from an earlier page.
+@MainActor public final class DocumentReader {
+  public typealias Recognize = @Sendable (Data, CGRect?) -> [DocumentText.Line]
+  private let recognize: Recognize
+  private var busy = false
+
+  public init(recognize: @escaping Recognize) { self.recognize = recognize }
+
+  public func read(_ image: Data, region: CGRect? = nil, within limit: Duration = .milliseconds(360)) async throws
+    -> [DocumentText.Line]?
+  {
+    try Task.checkCancellation()
+    guard !busy, !image.isEmpty else { return nil }
+    busy = true
+    let (stream, output) = AsyncStream<[DocumentText.Line]>.makeStream()
+    let work = Task.detached(priority: .userInitiated) { [recognize] in recognize(image, region) }
+    Task {
+      let lines = await work.value
+      busy = false
+      output.yield(lines)
+      output.finish()
+    }
+    let timeout = Task {
+      try await Task.sleep(for: limit)
+      output.finish()
+    }
+    defer { timeout.cancel() }
+    var iterator = stream.makeAsyncIterator()
+    let result = await iterator.next()
+    try Task.checkCancellation()
+    return result
+  }
+}

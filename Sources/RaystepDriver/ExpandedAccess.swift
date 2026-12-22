@@ -92,10 +92,11 @@ import AppKit
   public static func request(_ process: pid_t) { grant(process) }
 
   /// Gives back every request Raystep made, except to the app it still shows.
-  public static func release(keeping process: pid_t? = nil) {
+  public static func release(keeping process: pid_t? = nil, documentsOnly: Bool = false) {
     lock.lock()
     defer { lock.unlock() }
     for (key, grant) in asked where grant.running.processIdentifier != process {
+      if documentsOnly && grant.kind != .document { continue }
       if grant.ours, !grant.running.isTerminated {
         let app = AXUIElementCreateApplication(grant.running.processIdentifier)
         AXUIElementSetMessagingTimeout(app, 0.2)
@@ -152,7 +153,7 @@ extension Target {
     refreshControl(field)
   }
 
-  func refreshControl(_ field: Control) {
+  public func refreshControl(_ field: Control) {
     guard !secure(field.ref), bounds(field.ref) == field.rect else { return }
     refreshAccessibility(at: CGPoint(x: field.rect.midX, y: field.rect.midY))
   }

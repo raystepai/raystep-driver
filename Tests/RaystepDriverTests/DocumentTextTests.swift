@@ -1,0 +1,134 @@
+import XCTest
+
+@testable import RaystepDriver
+
+final class DocumentTextTests: XCTestCase {
+  private typealias Line = DocumentText.Line
+  private let image = CGRect(x: 100, y: 40, width: 1000, height: 500)
+  private let page = CGRect(x: 300, y: 140, width: 720, height: 380)
+  private func line(_ text: String, _ x: CGFloat, _ y: CGFloat) -> Line {
+    Line(text, box: CGRect(x: x, y: y, width: 0.10, height: 0.03))
+  }
+
+  func testOnlyReadTheActivePageInsideTheSharedImage() {
+    let lines = [
+      line("Other window", 0.01, 0.50), line("Browser tabs", 0.31, 0.90),
+      line("12", 0.55, 0.44), line("Item", 0.21, 0.51), line("cost", 0.43, 0.52),
+      line("coffee", 0.21, 0.43), line("Access token", 0.61, 0.66),
+      line("clipped", 0.9, 0.63), line("field", 0.25, 0.24),
+    ]
+    let mask = CGRect(x: 448, y: 408, width: 10, height: 10)
+    let words = DocumentText(lines, image: image, page: page, masks: [mask])
+    XCTAssertEqual(words.excerpt, "Item | cost\ncoffee | 12")
+    XCTAssertEqual(DocumentText(lines, image: image, page: page, masks: [page]).excerpt, "")
+    XCTAssertEqual(DocumentText(lines, image: image, page: .zero, masks: []).excerpt, "")
+  }
+
+  func testRoundedCellTextStaysBoundToItsUnmaskedPageAndOneCell() {
+    let image = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+    let cell = CGRect(x: 46, y: 381, width: 101, height: 21)
+    func reading(_ value: String, _ left: Double) -> Line {
+      Line(value, box: CGRect(x: left / image.width, y: 1 - 399.3 / image.height,
+        width: 29.7 / image.width, height: 16.2 / image.height))
+    }
+    let milk = reading("Milk", 45.9)
+    func confirms(_ lines: [Line], page: CGRect? = nil, masks: [CGRect] = []) -> Bool {
+      DocumentText(lines, image: image, page: page ?? image, masks: masks)
+        .confirms(.init("Milk", in: cell, editor: cell), image: image)
+    }
+    XCTAssertTrue(confirms([milk, reading("Bread", 150)]))
+    XCTAssertFalse(confirms([reading("Milk", 43)]))
+    XCTAssertFalse(confirms([reading("milk", 46)]))
+    XCTAssertFalse(confirms([milk, reading("Tea", 93)]))
+    XCTAssertFalse(confirms([reading("Milk", 150)]))
+    XCTAssertFalse(confirms([milk], page: cell))
+    XCTAssertFalse(confirms([milk], masks: [CGRect(x: 45, y: 382, width: 1, height: 14)]))
+  }
+
+  func testCropKeepsTheOriginalOriginAndRejectsAdjacentContent() {
+    // The image occupies a second display with a different origin.
+    let image = CGRect(x: -800, y: 300, width: 800, height: 500)
+    let crop = CGRect(x: 200, y: 400, width: 400, height: 100)
+    let size = CGSize(width: 1600, height: 1000)
+    let cell = CGRect(x: -700, y: 500, width: 100, height: 22)
+    let wide = CGRect(x: -697, y: 503, width: 194, height: 16)
+    let entry = DocumentText.Cell("Long description", in: cell, editor: wide)
+    let local = Line(entry.text, box: CGRect(x: 0.02, y: 0.64, width: 0.65, height: 0.26))
+    let placed = local.uncropped(from: crop, image: size)
+    func confirms(_ line: Line, using item: DocumentText.Cell, masks: [CGRect] = []) -> Bool {
+      DocumentText([line], image: image, page: image, masks: masks).confirms(item, image: image)
+    }
+    XCTAssertTrue(confirms(placed, using: entry))
+    XCTAssertFalse(confirms(placed, using: .init(entry.text, in: cell, editor: cell)))
+    XCTAssertFalse(confirms(placed, using: .init(entry.text, in: cell, editor: wide.offsetBy(dx: 0, dy: 22))))
+    XCTAssertFalse(confirms(placed, using: .init(entry.text, in: cell, editor: wide.offsetBy(dx: 95, dy: 0))))
+    XCTAssertFalse(confirms(placed, using: entry, masks: [CGRect(x: -590, y: 500, width: 5, height: 20)]))
+    for offset in [(0.2, 0.64), (0.53, 0.64), (0.02, 0.20)] {
+      let wrong = Line(entry.text, box: CGRect(x: offset.0, y: offset.1, width: 0.42, height: 0.26))
+      XCTAssertFalse(confirms(wrong.uncropped(from: crop, image: size), using: entry))
+    }
+  }
+
+  func testLimitAfterClippingAndKeepRepeatedWordsInSeparateRows() {
+    let lines = [
+      line(String(repeating: "A", count: 500), 0.35, 0.9), line("Tea", 0.22, 0.52),
+      line("Tea", 0.22, 0.58), line(String(repeating: "B", count: 500), 0.25, 0.23),
+    ]
+    let text = DocumentText(lines, image: image, page: page, masks: []).excerpt
+    XCTAssertEqual(text.count, 480)
+    XCTAssertTrue(text.hasPrefix("Tea\nTea\nB"))
+  }
+
+  func testContradictoryReadingsVetoOnlyAnExactVisualClick() throws {
+    var click = try Command.read("click 257 375")
+    click.text = "Solar wind"
+    let here = line("Solar wind", 0.21, 0.61)
+    let other = line("solar WIND", 0.21, 0.35)
+    XCTAssertTrue(DocumentText.conflicts(with: click, in: [here, other]))
+    XCTAssertTrue(DocumentText.conflicts(with: click, in: [other]))
+    XCTAssertTrue(DocumentText.conflicts(with: click, in: [line("Solar wind", 0.6, 0.61)]))
+    XCTAssertFalse(DocumentText.conflicts(with: click, in: [here]))
+    XCTAssertFalse(DocumentText.conflicts(with: click, in: [line("Solar wind", 0.258, 0.627)]))
+    XCTAssertFalse(DocumentText.conflicts(with: click, in: [here, line("Solar winds", 0.21, 0.35)]))
+    XCTAssertFalse(DocumentText.conflicts(with: click, in: []))
+    XCTAssertFalse(DocumentText.conflicts(with: try Command.read("click 257 375"), in: [other]))
+    XCTAssertFalse(DocumentText.conflicts(with: try Command.read("press 1"), in: [other]))
+  }
+
+  @MainActor func testColdRecognitionCannotHoldTheCallOrCompleteAnotherRequest() async throws {
+    let latch = DispatchSemaphore(value: 0)
+    let reader = DocumentReader { data, _ in
+      if data.first == 1 { _ = latch.wait(timeout: .now() + 2) }
+      return [Line(String(data.first ?? 0), box: .zero)]
+    }
+    let before = ContinuousClock.now
+    let stale = try await reader.read(Data([1]), within: .milliseconds(35))
+    XCTAssertNil(stale)
+    let pending = try await reader.read(Data([2]))
+    XCTAssertNil(pending)
+    XCTAssertLessThan(ContinuousClock.now - before, .seconds(1))
+    latch.signal()
+    var fresh: [Line]?
+    for _ in 0..<50 where fresh == nil {
+      try await Task.sleep(for: .milliseconds(10))
+      fresh = try await reader.read(Data([3]))
+    }
+    XCTAssertEqual(fresh?.first?.text, "3")
+  }
+
+  @MainActor func testCancellationStopsWaitingForRecognition() async throws {
+    let latch = DispatchSemaphore(value: 0)
+    let reader = DocumentReader { _, _ in
+      _ = latch.wait(timeout: .now() + 2)
+      return [Line("stale", box: .zero)]
+    }
+    defer { latch.signal() }
+    let work = Task { try await reader.read(Data([1]), within: .seconds(2)) }
+    try await Task.sleep(for: .milliseconds(20))
+    work.cancel()
+    do {
+      _ = try await work.value
+      XCTFail("Returned text after cancellation.")
+    } catch is CancellationError {}
+  }
+}

@@ -138,6 +138,9 @@ public struct Permissions: Encodable {
   func checkRecheckAccess() throws { try checkTaskAccess() }
   func current(_ frame: Frame) -> Bool { !state.stopped && .now < deadline }
   func observeAgain() throws {}
+  var inputID: String? { nil }
+  var inputPaused: Bool { false }
+  func waitForInput() async throws { try checkTaskAccess() }
 
   func observe(includeImage: Bool) async throws -> Observation {
     guard !observing, pending == nil else { throw Issue("A request is still in progress.") }
@@ -204,6 +207,7 @@ public struct Permissions: Encodable {
         asked: asked,
         validate: { fresh in
           try checkDocument(fresh)
+          return false
         },
         update: { event in
           switch event {
@@ -212,7 +216,7 @@ public struct Permissions: Encodable {
             guard state.canSend else { throw CancellationError() }
             status = .unconfirmed
           case .notSent: status = .notSent
-          case .sent, .dispatched: break
+          case .sent, .dispatched, .editorVerified, .replacementVerified, .unverifiedEntry: break
           case .verified(let report):
             status = .verified
             evidence =
