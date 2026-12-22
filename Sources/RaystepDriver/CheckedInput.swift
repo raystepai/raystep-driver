@@ -6,6 +6,10 @@ import AppKit
   var mode: Mode { get }
   var pointer: Bool { get }
   var bypassReview: Bool { get }
+  /// An interrupted command must not continue into a new input session.
+  var inputID: String? { get }
+  var inputPaused: Bool { get }
+  func waitForInput() async throws
   var held: HeldInput { get }
   var lastInput: ContinuousClock.Instant? { get set }
   var viewWatch: ViewWatch? { get }
@@ -22,7 +26,11 @@ import AppKit
 }
 
 @_spi(Raystep) public enum InputEvent {
-  case dispatching, notSent, sent
+  case dispatching, notSent
+  case sent(Control?, Frame)
+  case unverifiedEntry(partial: Bool)
+  case editorVerified(Control, Frame)
+  case replacementVerified(Control, Frame)
   case dispatched(ContinuousClock.Instant, Frame, scrolled: Bool)
   case verified(String)
 }
@@ -31,7 +39,7 @@ import AppKit
   public func performChecked(
     _ step: Step, frame: Frame, target t: Target, reviewed review: Bool,
     replacing replaceField: Bool, menu: AppMenu?, asked: ContinuousClock.Instant,
-    validate: (Frame) throws -> Void, update: (InputEvent) throws -> Void,
+    cell: GridTarget? = nil, validate: (Frame) throws -> Bool, update: (InputEvent) throws -> Void,
     observed: (Feed.Evidence) -> Void
   ) async throws -> String {
     let control = frame.actionTarget(step)
@@ -74,7 +82,12 @@ import AppKit
     if step.op == .scroll, mode == .background, Browsers.chromium.contains(t.bundle) {
       t.refreshAccessibility(at: step.location(in: frame.bounds))
     }
-    var fresh = try await recheck(step, planned: frame, in: t, reviewed: review)
+    // Never reuse a view from before an input interruption.
+    var fresh: Frame
+    repeat {
+      if !held.active { try await waitForInput() }
+      fresh = try await recheck(step, planned: frame, in: t, reviewed: review)
+    } while !held.active && inputPaused
     var scroll = step.op == .scroll ? ScrollProbe(step, in: fresh, covered: coveredScroll) : nil
     // A covered browser can return the whole document while updating its
     // hit test. If we saw no rows, give that read one more frame. No input yet.
@@ -84,7 +97,7 @@ import AppKit
       guard t.browserCovered(in: fresh) else { throw ViewChanged() }
       scroll = ScrollProbe(step, in: fresh, covered: true)
     }
-    try validate(fresh)
+    let newFill = try validate(fresh)
     // Typing already requires the exact native element, focus, value and
     // selection in Frame.recheck, including when an empty field widens.
     if !review, bypassReview, [.click, .press].contains(step.op) {
@@ -108,7 +121,9 @@ import AppKit
     #if DEBUG
       let checked = ContinuousClock.now
     #endif
-    try held.edits.check(step, in: fresh)
+    let submission = fresh.submission(step, request: inputID)
+    if !review { try held.checkSubmission(submission) }
+    try held.edits.check(step, in: fresh, newFill: newFill)
     // Return can also submit a form. Only continue typing early if the very
     // same editor reports a newline and the cursor advanced by one.
     let paragraph: String?
@@ -122,6 +137,12 @@ import AppKit
       paragraph = nil
     }
     let expected = try control?.expectedText(after: step, replacing: replaceField)
+    var destination = control
+    let canvas = mode == .drive && !replaceField ? CanvasEntry(step, in: fresh) : nil
+    let editor = mode == .drive && step.op == .type && step.element == nil && !replaceField
+      && control?.emptyWebLine == true && fresh.canvasCell?.editor == control?.ref
+      ? fresh.canvasCell : nil
+    let commandID = inputID
     let webEdit = replaceField && mode == .drive ? control.flatMap(WebEdit.init) : nil
     #if DEBUG
       if step.op == .click, clickGap > .zero { try await Task.sleep(for: clickGap) }
@@ -129,25 +150,49 @@ import AppKit
     let dispatched = ContinuousClock.now
     let blankTab =
       mode == .drive && step.op == .key && step.text == "cmd+t" && fresh.chromeTab != nil
+    try Task.checkCancellation()
+    if !held.active, inputPaused { throw ViewChanged() }
     if (step.navigationKey || scroll != nil) && !current(frame) { throw ViewChanged() }
     try update(.dispatching)
+    // A lost acknowledgement is not permission for a second submission.
+    if ![.focus, .move, .scroll].contains(step.op) { held.submitted = submission }
+    var startedCanvas = false
+    var checkingEntry = false
+    defer {
+      if startedCanvas || checkingEntry, inputID == commandID {
+        try? update(.unverifiedEntry(partial: startedCanvas))
+      }
+    }
     var verified = false
     if blankTab {
       verified = try await t.newChromeTab(in: fresh, held: held) && current(fresh)
     } else {
       do {
         try await t.perform(
-          step, frame: fresh, mode: mode, pointer: pointer, held: held, replaceField: replaceField,
+          canvas?.first ?? step, frame: fresh, mode: mode, pointer: pointer, held: held,
+          replaceField: replaceField,
           menu: menu, scrollProbe: scroll, intendedLink: control?.linkHash == nil ? nil : control,
-          observed: { observed(.view($0)) })
+          cell: cell, observed: { observed(.view($0)) })
+        if editor != nil { startedCanvas = true }
+        if let canvas {
+          startedCanvas = true
+          destination = try await canvas.finish(in: t, after: fresh) {
+            try self.checkTaskAccess()
+            guard self.current(fresh), self.inputID == commandID
+            else { throw Issue.editorChanged }
+          }
+        }
       } catch let change as ViewChanged where change.beforeFill {
         // A focus check rejected this named fill before writing. Lost
         // acknowledgements and readback failures must stay non-replayable.
         try update(.notSent)
         throw change
+      } catch let issue as Issue where issue == .editorChanged {
+        checkingEntry = true
+        throw issue
       }
     }
-    try update(.sent)
+    try update(.sent(destination, fresh))
     if mode == .background, step.leftClick,
       let field = fresh.actionTarget(step), field.editable, t.browserCovered(in: fresh)
     {
@@ -175,8 +220,36 @@ import AppKit
       held.selection = .lineBreak(control, paragraph.hashValue)
     }
     try update(.dispatched(dispatched, fresh, scrolled: scroll != nil))
-    if let expected, let control {
+    if let editor, let text = step.text {
+      let (field, readback) = try await editor.readDraft(text, after: fresh, in: t)
+      try checkTaskAccess()
+      guard current(fresh), inputID == commandID else { throw Issue.entryUnconfirmed }
+      startedCanvas = false
+      try update(.editorVerified(field, fresh))
+      held.edits.record(field, in: fresh, expected: text + "\n", canvas: true)
+      try update(.verified(field.displayName))
+      observed(.view(readback))
+      return "Verified text in the editor for \(editor.address). It is uncommitted. "
+        + "Do not retype. Tab finishes and moves right. Arrows can leave the cell in edit mode."
+    }
+    if let canvas, let editor = destination {
+      let (control, text, readback) = try await canvas.readback(editor, in: t, after: fresh)
+      try checkTaskAccess()
+      guard current(fresh), inputID == commandID else { throw Issue.entryUnconfirmed }
+      startedCanvas = false
+      try update(.editorVerified(control, fresh))
+      held.edits.record(control, in: fresh, expected: text, canvas: true)
+      try update(.verified(control.displayName))
+      observed(fresh.canvasCell == nil ? .readback : .view(readback))
+      let next = fresh.canvasCell == nil
+        ? "To move one cell right use screen op key with text tab."
+        : "Use key down to finish and move down, tab for right. Do not use Return or retype."
+      return "Verified text in " + control.displayName + ". It is still being edited. "
+        + next + " Check the new selection before typing."
+    }
+    if let expected, let control = destination {
       // Native insertion is synchronous. A web field can briefly echo a write it later drops.
+      checkingEntry = true
       let confirm = mode == .background && !continuingText && control.formField
       var matched = false
       for attempt in (continuingText ? 0 : 1)...6 {
@@ -188,6 +261,12 @@ import AppKit
             matched = true
             continue
           }
+          // A hidden keyboard proxy can echo the exact event without changing
+          // the document. Never promote that to a verified user-visible edit.
+          if control.keyboardOnly {
+            checkingEntry = false
+            return "Text sent to the keyboard editor. Check the visible document before claiming success. Do not repeat the input."
+          }
           if continuingText {
             guard let updated = control.afterInsertion(of: step.text ?? "", expected: expected)
             else { continue }
@@ -195,7 +274,11 @@ import AppKit
           }
           held.edits.record(
             control, in: fresh, expected: expected, named: step.element != nil, webEdit: webEdit)
+          checkingEntry = false
           try update(.verified(control.displayName))
+          if replaceField, commandID == inputID {
+            try update(.replacementVerified(control, fresh))
+          }
           observed(.readback)
           return "Verified the value in " + control.displayName + ". Nothing submitted."
         }
@@ -205,6 +288,7 @@ import AppKit
           let next = webEdit.replacement(in: state), next.hasText(expected)
         {
           held.edits.record(next, in: state, expected: expected, named: true, webEdit: webEdit)
+          checkingEntry = false
           try update(.verified(next.displayName))
           observed(.readback)
           return "Verified the value in " + next.displayName + ". Nothing submitted."

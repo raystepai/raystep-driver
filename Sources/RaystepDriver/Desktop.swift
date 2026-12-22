@@ -299,6 +299,21 @@ import ScreenCaptureKit
       bounds: rect, processes: processes, title: windowTitle, scope: scope,
       followedID: followedID, focusedWindow: focused)
     if display { selection.includeWindows(content.windows) }
+    if acrossApps {
+      // A display has no single currentApp. Only request missing document
+      // controls in the same foreground window that is being shared.
+      let front = try? Self.allowedFront()
+      ExpandedAccess.release(keeping: front, documentsOnly: true)
+      if let front, front == process, processes.contains(front),
+        let window = try? Self.focusedWindow(front), let area = bounds(window),
+        window == focused || selection.windows[front]?.contains(area) == true
+      {
+        try Task.checkCancellation()
+        let app = AXUIElementCreateApplication(front)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        try await ExpandedAccess.listed(front, document: app)
+      }
+    }
     let attached = !display && content.windows.contains { other in
       other.windowLayer == 0 && other.frame != rect && other.frame.contains(rect)
         && other.owningApplication.map { processes.contains($0.processID) } == true
@@ -396,7 +411,13 @@ import ScreenCaptureKit
       jpeg: Data(), bounds: rect, controls: inspection.controls, captured: time,
       window: inspection.window, followedID: selection.followedID,
       keyboardFocus: inspection.keyboardFocus, pixelSource: .absent, masks: inspection.masks)
-    frame.dialog = inspection.dialogs.last?.rect.intersection(rect)
+    let panel = inspection.activeDialog
+    frame.dialog = panel?.rect.intersection(rect)
+    if inspection.dialogs.count > 1 { frame.dialogOwner = panel?.ref }
+    frame.document = inspection.document
+    if let document = frame.document, let name = attribute(document, "AXTitle") as? String,
+      !name.isEmpty
+    { frame.documentTitle = name.hashValue }
     if inspection.dialogs.count == 1, inspection.clippedButtons >= 2,
       let dialog = frame.dialog, !dialog.isEmpty
     {
@@ -409,6 +430,20 @@ import ScreenCaptureKit
       inspection.controls.first(where: \.focused)
       ?? inspection.keyboardFocus.flatMap(Control.init).flatMap { $0.focused ? $0 : nil }
     frame.keyboardField = inspection.keyboardField
+    frame.grid = GridSelection(frame)
+    if frame.grid == nil, typing != nil || frame.document != nil {
+      var ambiguous = false
+      frame.canvasCell = CanvasCell(
+        in: frame, focus: typing, outlines: inspection.outlines, handles: inspection.handles,
+        ambiguous: &ambiguous)
+      frame.ambiguousCanvas = ambiguous
+    }
+    if frame.document == nil, frame.dialog == nil, frame.grid == nil,
+      let field = frame.formControls.first(where: { $0.focused && $0.ref == frame.keyboardFocus }),
+      let cell = GridCell.enclosing(field), cell.selected, frame.unmasked(field.rect)
+    {
+      frame.editingAddress = cell.address
+    }
     frame.caret = typing?.keyboardOnly == true ? nil : typing?.caret
     #if DEBUG
       frame.timing.walk = .now - walk
@@ -417,7 +452,7 @@ import ScreenCaptureKit
   }
   func frame(
     _ buffer: CMSampleBuffer, in selection: Selection, at time: ContinuousClock.Instant,
-    live: Bool = false
+    output: CGSize? = nil
   )
     throws
     -> Frame
@@ -429,6 +464,11 @@ import ScreenCaptureKit
     #endif
     let rect = selection.bounds
     var image = CIImage(cvPixelBuffer: surface)
+    if let output, image.extent.size != output {
+      let scale = CGAffineTransform(
+        scaleX: output.width / image.extent.width, y: output.height / image.extent.height)
+      image = image.transformed(by: scale).cropped(to: CGRect(origin: .zero, size: output))
+    }
     let sx = image.extent.width / rect.width
     let sy = image.extent.height / rect.height
     func covering(_ field: CGRect, margin: CGFloat) -> CIImage {
@@ -449,7 +489,10 @@ import ScreenCaptureKit
             rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.80
         ])
     }
-    for field in frame.masks { image = covering(field, margin: 6) }
+    let border: CGFloat = 6
+    // Include the outward rounding to whole pixels for related label checks.
+    frame.maskMargin = (border + 1) / min(sx, sy)
+    for field in frame.masks { image = covering(field, margin: border) }
     guard let data = encode(image) else { throw Issue("No image available.") }
     frame.jpeg = data
     frame.pixelSource = .captured
@@ -478,11 +521,11 @@ import ScreenCaptureKit
         let start = ContinuousClock.now
         let source = try await discover()
         let found = ContinuousClock.now - start
-        var frame = try await snapshot(source, live: live)
+        var frame = try await snapshot(source)
         frame.timing.source = found
         return frame
       #else
-        return try await snapshot(discover(), live: live)
+        return try await snapshot(discover())
       #endif
     }
   }
@@ -497,15 +540,29 @@ import ScreenCaptureKit
       return try await read()
     }
   }
-  func snapshot(_ source: (SCContentFilter, Selection, SCStreamConfiguration), live: Bool = false)
-    async throws -> Frame
-  {
+  func snapshot(_ source: (SCContentFilter, Selection, SCStreamConfiguration)) async throws -> Frame {
     let (filter, selection, c) = source
     try Task.checkCancellation()
     primeAccessibility(in: selection)
+    // ScreenCaptureKit can vary the last scanline when scaling a display,
+    // even at rest. Scale the native still locally before masking. Keep the
+    // requested dimensions and exact comparisons for uploads and rechecks.
+    var capture = c
+    var output: CGSize?
+    if display {
+      let scale = CGFloat(filter.pointPixelScale)
+      let width = Int((selection.bounds.width * scale).rounded())
+      let height = Int((selection.bounds.height * scale).rounded())
+      if width > c.width, height > c.height, let native = c.copy() as? SCStreamConfiguration {
+        output = CGSize(width: c.width, height: c.height)
+        native.width = width
+        native.height = height
+        capture = native
+      }
+    }
     let start = ContinuousClock.now
     let buffer = try await SCScreenshotManager.captureSampleBuffer(
-      contentFilter: filter, configuration: c)
+      contentFilter: filter, configuration: capture)
     try Task.checkCancellation()
     if fixedWindow != nil, let latest = try windowSelection(),
       latest.bounds != selection.bounds || latest.scope != selection.scope
@@ -514,11 +571,11 @@ import ScreenCaptureKit
     }
     #if DEBUG
       let shot = ContinuousClock.now - start
-      var frame = try frame(buffer, in: selection, at: start, live: live)
+      var frame = try frame(buffer, in: selection, at: start, output: output)
       frame.timing.image = shot
       return frame
     #else
-      return try frame(buffer, in: selection, at: start, live: live)
+      return try frame(buffer, in: selection, at: start, output: output)
     #endif
   }
   struct Inspection {
@@ -526,10 +583,26 @@ import ScreenCaptureKit
     var masks: [CGRect] = []
     /// Web dialogs and alerts in the page, which cover whatever lies beneath them.
     var dialogs: [(ref: AXUIElement, rect: CGRect)] = []
+    private(set) var documents = [CGRect]()
+    private(set) var document: AXUIElement?
     var clippedButtons = 0
     var window: AXUIElement?
     var keyboardFocus: AXUIElement?
     var keyboardField: Control?
+    var outlines = [[AXUIElement]]()
+    var handles = [AXUIElement]()
+
+    /// A notice and a form can both be dialogs. Traversal order is not
+    /// focus order. Respect a blocking modal even if focus has not moved yet.
+    var activeDialog: (ref: AXUIElement, rect: CGRect)? {
+      guard dialogs.count > 1 else { return dialogs.last }
+      let modal = dialogs.filter { attribute($0.ref, "AXModal") as? Bool == true }
+      let candidates = modal.isEmpty ? dialogs : modal
+      if let keyboardFocus,
+        let active = candidates.last(where: { lies(keyboardFocus, in: $0.ref) })
+      { return active }
+      return candidates.last
+    }
 
     // Inspect only other windows on this display which ScreenCaptureKit includes.
     // Never return any controls or keyboard focus from these windows.
@@ -615,9 +688,19 @@ import ScreenCaptureKit
         }
         let isDialog = available
           && ["AXApplicationDialog", "AXApplicationAlertDialog"].contains(node.subrole)
+        if available, node.role == "AXWebArea", let area = bounds(element), area.intersects(rect) {
+          if documents.isEmpty { document = element }
+          documents.append(area)
+        }
         if isDialog, let area = bounds(element), area.intersects(rect)
         {
           dialogs.append((element, area))
+        }
+        // Some canvases draw the selection with four accessible edges.
+        // Defer all geometry reads until we have a matching address bar.
+        if available, node.role == "AXGroup" {
+          if node.children.count == 4 { outlines.append(node.children) }
+          if node.children.count == 2 { handles.append(element) }
         }
         let prefer = inside || isDialog || openMenus.contains(element)
           || ["AXLandmarkSearch", "AXLandmarkForm"].contains(node.subrole)
@@ -661,23 +744,24 @@ import ScreenCaptureKit
         let visible = dialogs[i].rect.intersection(viewport)
         if !visible.isEmpty { dialogs[i].rect = visible }
       }
-      if let field = keyboardField {
-        for dialog in dialogs where !lies(field.ref, in: dialog.ref) {
-          // A browser notice above the document can coexist with its editor.
-          // Require an explicitly non-modal alert outside the entire page.
-          if attribute(dialog.ref, "AXSubrole") as? String == "AXApplicationAlertDialog",
-            attribute(dialog.ref, "AXModal") as? Bool == false,
-            let page = field.webArea, let box = bounds(page), box.contains(field.rect.origin),
-            !box.intersects(dialog.rect), !lies(dialog.ref, in: page)
-          { continue }
-          keyboardField = nil
-          break
-        }
-      }
       controls.removeAll { control in
         dialogs.contains { dialog in
           control.rect.covered(by: dialog.rect) && !lies(control.ref, in: dialog.ref)
         }
+      }
+      // A nonmodal toolbar notice can cover buttons without blocking the
+      // page, even with focus in the address bar or while a tab loads.
+      if !documents.isEmpty {
+        dialogs.removeAll { dialog in
+          !documents.contains(where: { $0.intersects(dialog.rect) })
+            && attribute(dialog.ref, "AXSubrole") as? String == "AXApplicationAlertDialog"
+            && attribute(dialog.ref, "AXModal") as? Bool == false
+            && Control.webArea(above: dialog.ref) == nil
+            && keyboardFocus.map { !lies($0, in: dialog.ref) } != false
+        }
+      }
+      if let field = keyboardField, dialogs.contains(where: { !lies(field.ref, in: $0.ref) }) {
+        keyboardField = nil
       }
     }
   }
@@ -841,6 +925,18 @@ import ScreenCaptureKit
     else { return false }
     return frame.owns(focused)
   }
+  /// Never describe an unshared application just because it has taken focus.
+  @MainActor public static func frontApplication(in frame: Frame) -> NSRunningApplication? {
+    guard let app = NSWorkspace.shared.frontmostApplication,
+      let pid = try? allowedFront(), app.processIdentifier == pid,
+      let focused = try? focusedWindow(pid), frame.owns(focused),
+      NSWorkspace.shared.frontmostApplication == app else { return nil }
+    return app
+  }
+  @MainActor public static func isFrontWindow(of url: URL, in frame: Frame) -> Bool {
+    guard let actual = frontApplication(in: frame)?.bundleURL else { return false }
+    return same(url, actual)
+  }
   /// Route by the exact process and window. A different app becoming active
   /// during startup must never receive the next command.
   @MainActor public static func openInBackground(at url: URL) async throws -> Target {
@@ -912,7 +1008,21 @@ import ScreenCaptureKit
   static let systemCryptexApps =
     URL(fileURLWithPath: "/System/Cryptexes/App/System/Applications", isDirectory: true)
     .resolvingSymlinksInPath().path
+  // An ambiguity or restriction still belongs to the launch path, where it
+  // can be reported. Only a definite miss should defer to another route.
+  public static func hasApplication(_ name: String) -> Bool {
+    (try? installedApplication(name) != nil) ?? true
+  }
   public static func application(_ name: String) throws -> URL {
+    if let url = try installedApplication(name) { return url }
+    throw Issue(
+      "No installed Mac app is named \(name). If it’s a website or web app, open its address in a browser tab instead."
+    )
+  }
+
+  /// A missing name may refer to something inside the selected window.
+  /// An ambiguous or blocked application must still stop the caller.
+  public static func installedApplication(_ name: String) throws -> URL? {
     guard case .app(let name) = try Destination(name) else { throw Issue("Choose an app name.") }
     func allowed(_ url: URL) -> Bool {
       guard url.pathExtension.lowercased() == "app", let id = Bundle(url: url)?.bundleIdentifier,
@@ -969,12 +1079,18 @@ import ScreenCaptureKit
         aliases[url] = Destination.names(of: url)
       }
     }
-    if let url = try Destination.installed(name, among: aliases) { return url }
-    throw Issue(
-      "No installed Mac app is named \(name). If it’s a website or web app, open its address in a browser tab instead."
-    )
+    return try Destination.installed(name, among: aliases)
   }
   public static let webLink = URL(string: "https://example.org")!
+  @MainActor public static var browserNames: [String: [String]] {
+    var names = [String: [String]]()
+    for app in NSWorkspace.shared.urlsForApplications(toOpen: webLink) {
+      guard let bundle = Bundle(url: app)?.bundleIdentifier, Browsers.all.contains(bundle),
+        !blocked.contains(bundle) else { continue }
+      names[app.deletingPathExtension().lastPathComponent] = Destination.names(of: app)
+    }
+    return names
+  }
   /// The app this Mac opens a kind of link with, unless it is one Raystep never drives.
   @MainActor public static func handler(for link: URL, kind: String, fix: String) throws -> URL {
     guard let app = NSWorkspace.shared.urlForApplication(toOpen: link) else {
@@ -1017,7 +1133,8 @@ import ScreenCaptureKit
   @MainActor func perform(
     _ step: Step, frame: Frame, mode: Mode, pointer: Bool, held: HeldInput,
     replaceField: Bool = false, menu: AppMenu? = nil, scrollProbe: ScrollProbe? = nil,
-    intendedLink: Control? = nil, observed: (Frame) -> Void = { _ in }
+    intendedLink: Control? = nil, cell: GridTarget? = nil, sharedView: Target? = nil,
+    observed: (Frame) -> Void = { _ in }
   ) async throws {
     try Task.checkCancellation()
     if IsSecureEventInputEnabled() && step.op != .release { throw CaptureIssue.protectedInput }
@@ -1039,10 +1156,12 @@ import ScreenCaptureKit
           throw ViewChanged()
         }
       }
+      // The input owner has a PID but no window ID. Renew any view
+      // evidence against the original display or followed window.
       try await owner.perform(
         step, frame: frame, mode: mode, pointer: pointer, held: held,
         replaceField: replaceField, menu: menu, scrollProbe: scrollProbe, intendedLink: intendedLink,
-        observed: observed)
+        cell: cell, sharedView: self, observed: observed)
       return
     }
     guard let running = currentApp, Self.scope.visible(bundle), !blocked.contains(bundle)
@@ -1174,9 +1293,15 @@ import ScreenCaptureKit
     }
     if step.op == .type || step.op == .key || step.op == .hold {
       var webFill: Control?
+      var draft: DraftField?
       if !keyboardInput, let item = frame.control(step) {
         let replacingWebField = step.op == .type && replaceField && item.webField
         if replacingWebField, !item.writableValue { throw ViewChanged(beforeFill: true) }
+        if replacingWebField, mode == .drive, let editor = DraftField(item, in: frame),
+          editor.plainText(item)
+        {
+          draft = editor
+        }
         guard !secure(item.ref), bounds(item.ref) == item.rect,
           inFocusedWindow(item.ref, front),
           AXUIElementSetAttributeValue(item.ref, kAXFocusedAttribute as CFString, kCFBooleanTrue)
@@ -1191,12 +1316,17 @@ import ScreenCaptureKit
         }
         guard background || NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
           let window = attribute(app, "AXFocusedWindow"), CFEqual(window, front),
-          let current = item.afterFocus(replacing: replaceField),
           frame.controls.first(where: \.selectedTab).map({
             attribute($0.ref, "AXValue") as? Int == 1
           }) ?? true
         else { throw ViewChanged(beforeFill: step.op == .type && replaceField) }
-        if replacingWebField { webFill = current }
+        if let current = item.afterFocus(replacing: replaceField) {
+          if replacingWebField { webFill = current }
+        } else if let draft, !item.focused {
+          webFill = try await draft.movedField(item, in: frame, on: sharedView ?? self, selected: false)
+        } else {
+          throw ViewChanged(beforeFill: step.op == .type && replaceField)
+        }
       }
       var focusedNow: CFTypeRef?
       let focusStatus = AXUIElementCopyAttributeValue(
@@ -1264,6 +1394,10 @@ import ScreenCaptureKit
         return
       }
       if step.op == .type {
+        if let cell {
+          guard mode == .drive, let input, cell.contains(input), input.valueHash == cell.value.content
+          else { throw ViewChanged() }
+        }
         if input == nil, Control(field)?.keyboardOnly == true {
           throw Issue.editorChanged
         }
@@ -1278,6 +1412,30 @@ import ScreenCaptureKit
           guard webFill.focused, !webFill.keyboardOnly, webFill.ref == field
           else { throw ViewChanged(beforeFill: true) }
           try checkFocus(field)
+          // Some applications echo a direct AXValue write but don't start
+          // saving the draft. Give a focused plain editor a single text event.
+          if let draft, !text.isEmpty, text.rangeOfCharacter(from: .controlCharacters) == nil {
+            guard draft == DraftField(webFill, in: frame), draft.plainText(webFill)
+            else { throw ViewChanged(beforeFill: true) }
+            let destination: Control
+            if webFill.hasText("") || webFill.blankWebEditor(in: frame) {
+              destination = webFill
+            } else {
+              do {
+                destination = try await webFill.selectAll()
+              } catch let issue as Issue where issue == .editorChanged {
+                destination = try await draft.movedField(
+                  webFill, in: frame, on: sharedView ?? self, selected: true)
+              }
+            }
+            try await SkyLight.type(text, to: pid, singleEvent: true) {
+              try checkFocus(field)
+              guard let active = Control(field), destination.same(as: active),
+                draft == DraftField(active, in: frame), draft.plainText(active)
+              else { throw Issue.editorChanged }
+            }
+            return
+          }
           try webFill.replaceValue(with: text)
           return
         }
@@ -1353,16 +1511,23 @@ import ScreenCaptureKit
           }
           return
         }
-        if let keyWindow {
-          try await SkyLight.asKeyWindow(keyWindow, in: running) { try await keystrokes() }
-          return
-        }
-        if mode == .drive, !replaceField, let input, input.focused, input.webField,
-          input.keyboardOnly || input.emptyWebLine
+        if !replaceField, let input, input.focused, input.webField,
+          input.keyboardOnly || (mode == .drive && input.emptyWebLine)
         {
           // The editor may disappear on its first input event. Don't select,
           // replace or replay a document that we can't see through this field.
-          try await SkyLight.type(text, to: pid, singleEvent: true) { try checkFocus(field) }
+          func enter() async throws {
+            try await SkyLight.type(text, to: pid, singleEvent: true) { try checkFocus(field) }
+          }
+          if let keyWindow {
+            try await SkyLight.asKeyWindow(keyWindow, in: running) { try await enter() }
+          } else {
+            try await enter()
+          }
+          return
+        }
+        if let keyWindow {
+          try await SkyLight.asKeyWindow(keyWindow, in: running) { try await keystrokes() }
           return
         }
         // The Chrome address bar can display an Accessibility edit without updating
@@ -1419,6 +1584,18 @@ import ScreenCaptureKit
       return
     }
     if step.op == .key {
+      if let grid = frame.grid, step.text == "delete" {
+        guard !held.active, GridSelection(frame) == grid,
+          grid.target(grid.address, in: frame)?.value == grid.value
+        else { throw ViewChanged() }
+        try checkFocus(grid.table)
+      }
+      if let cell {
+        guard mode == .drive, !held.active, step.text == "tab", let field = frame.actionTarget(step),
+          cell.contains(field), let now = Control(field.ref), field.same(as: now)
+        else { throw ViewChanged() }
+        try checkFocus(field.ref)
+      }
       let keys = (step.text ?? "").components(separatedBy: "+")
       var flags = held.flags
       if keys.contains("cmd") { flags.insert(.maskCommand) }
@@ -1491,6 +1668,29 @@ import ScreenCaptureKit
     // The recheck compared pixels a moment ago, but a page can move its controls in the time
     // that took, and the click would land on whatever took the reviewed control's place. Read
     // where each control under the point is once more, as the press path does.
+    if let cell {
+      guard mode == .drive, step.leftClick, !held.active, startHit == cell.ref,
+        frame.grid == GridSelection(frame),
+        frame.grid?.target(cell.address, in: frame) == cell
+      else { throw ViewChanged() }
+      guard let target = GridCell(cell.ref) else { throw ViewChanged() }
+      if step.plainClick { return try target.select(at: start) }
+      // Prefer the cell's own edit action. Only use a physical double
+      // click if the surface offers no press. Never retry a dispatched press.
+      var actions: CFArray?
+      if step.op == .double,
+        AXUIElementCopyActionNames(cell.ref, &actions) == .success,
+        (actions as? [String])?.contains(kAXPressAction) == true
+      {
+        guard AXUIElementPerformAction(cell.ref, kAXPressAction as CFString) == .success
+        else { throw Issue("Couldn't open the selected cell for editing.") }
+        held.edits.open(target, in: frame)
+        return
+      }
+    }
+    if step.op == .double, let selected = frame.canvasCell, selected.blank, selected.box.contains(start) {
+      guard mode == .drive, !held.active, selected.ownsSurface(startHit) else { throw ViewChanged() }
+    }
     let under = frame.controls.filter { $0.rect.contains(start) }
     let moved = under.filter { bounds($0.ref) != $0.rect }
     #if DEBUG
@@ -1801,8 +2001,8 @@ import ScreenCaptureKit
         try mouse(events.up, start, i)
       }
     }
-    if background, step.op == .double, let cell = GridCell(startHit) {
-      held.edits.open(cell, in: frame)
+    if background || cell != nil, step.op == .double, let opened = GridCell(startHit) {
+      held.edits.open(opened, in: frame)
     } else if step.leftClick, let field = replacement ?? frame.actionTarget(step) {
       held.edits.record(field, in: frame, webEdit: replacement == nil ? editor : nil)
     }
@@ -1925,11 +2125,13 @@ private func fieldLabels(_ read: @escaping (String) -> CFTypeRef?) -> some Seque
 }
 /// Read non-content attributes together. The same protection checks apply when
 /// walking a large document and when checking a single control just before input.
-private struct ElementInfo {
+struct ElementInfo {
   let role: String, subrole: String?, protected: Bool
   let children: [AXUIElement]
+  let rect: CGRect?
   private static let fields = ["AXRole", "AXSubrole", "AXProtectedContent"]
   private static let branch = fields + ["AXChildren"]
+  private static let visible = branch + ["AXPosition", "AXSize"]
 
   private static func inspect(_ element: AXUIElement, _ keys: [String]) throws -> [AnyObject] {
     var result: CFArray?
@@ -1938,6 +2140,7 @@ private struct ElementInfo {
     else { throw CaptureIssue.focusUnknown }
     // A timeout on a privacy attribute must never mean a field is public.
     for (key, value) in zip(keys, values) where CFGetTypeID(value) == AXValueGetTypeID() {
+      if key == "AXPosition" || key == "AXSize" { continue }
       var error = AXError.failure
       guard AXValueGetValue(value as! AXValue, .axError, &error)
       else { throw CaptureIssue.focusUnknown }
@@ -1951,11 +2154,12 @@ private struct ElementInfo {
     return values
   }
 
-  init(_ element: AXUIElement, tree: Bool = false) throws {
-    let values = try Self.inspect(element, tree ? Self.branch : Self.fields)
+  init(_ element: AXUIElement, tree: Bool = false, geometry: Bool = false) throws {
+    let values = try Self.inspect(element, geometry ? Self.visible : tree ? Self.branch : Self.fields)
     role = values[0] as? String ?? ""
     subrole = values[1] as? String
-    children = tree ? values[3] as? [AXUIElement] ?? [] : []
+    children = tree || geometry ? values[3] as? [AXUIElement] ?? [] : []
+    rect = geometry ? readBounds { $0 == "AXPosition" ? values[4] : values[5] } : nil
     if role == "AXSecureTextField" || subrole == "AXSecureTextField" || values[2] as? Bool == true {
       protected = true
     } else if ControlLabel.field(role) {
@@ -2209,16 +2413,20 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
     return value.replacingCharacters(in: indices, with: text)
   }
   public func same(
-    as other: Control, ignoringLabelsOutside area: CGRect? = nil, allowWidening: Bool = false
+    as other: Control, ignoringLabelsOutside area: CGRect? = nil, allowWidening: Bool = false,
+    sameFormDocument: Bool = false
   ) -> Bool {
     let distant = !editable && !other.editable && area?.intersects(rect) == false
+    // A native tab's description can gain a live memory reading. The
+    // document itself identifies the page when comparing form state.
+    let tab = sameFormDocument && selectedTab && other.selectedTab
     // Some empty fields expand horizontally on focus. Only a direct write
     // to this same field can follow it. A click or Return still needs a new plan.
     let wider = allowWidening && other.rect.width > rect.width && other.rect.height == rect.height
       && other.rect.contains(rect) && focused && selection != nil && valueHash == "".hashValue
       && label.hasPrefix("AXTextField ") && !keyboardOnly && !addressBar
       && webField && other.writableValue
-    return (label == other.label || distant) && (rect == other.rect || wider) && CFEqual(ref, other.ref)
+    return (label == other.label || distant || tab) && (rect == other.rect || wider) && CFEqual(ref, other.ref)
       && focused == other.focused && valueHash == other.valueHash && linkHash == other.linkHash
       && choice == other.choice && linkMenuOpen == other.linkMenuOpen
       && CFEqual(selection ?? kCFNull, other.selection ?? kCFNull)
@@ -2227,10 +2435,13 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
 @_spi(Raystep) public struct Frame {
   public init(
     jpeg: Data, bounds: CGRect, controls: [Control], captured: ContinuousClock.Instant,
+    document: AXUIElement? = nil, documentTitle: Int? = nil,
     window: AXUIElement? = nil, followedID: UInt64? = nil, keyboardFocus: AXUIElement? = nil,
     pixelSource: PixelSource = .captured, masks: [CGRect] = []
   ) {
     self.window = window
+    self.document = document
+    self.documentTitle = documentTitle
     self.followedID = followedID
     self.keyboardFocus = keyboardFocus
     self.pixelSource = pixelSource
@@ -2243,6 +2454,13 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
   public var jpeg: Data
   public let bounds: CGRect, controls: [Control], captured: ContinuousClock.Instant
   public var dialog: CGRect?
+  public var dialogOwner: AXUIElement?
+  public var document: AXUIElement?
+  public var documentTitle: Int?
+  public var grid: GridSelection?
+  public var canvasCell: CanvasCell?
+  public var ambiguousCanvas = false
+  public var editingAddress: GridAddress?
   public var revealChoices: Step?
   public var window: AXUIElement?
   public var followedID: UInt64?
@@ -2256,6 +2474,7 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
   public var pixelSource = PixelSource.captured
   /// Private fields covered in the image, and the insertion point covered in `withoutCaret`.
   public var masks: [CGRect] = []
+  public var maskMargin: CGFloat = 7
   public var caret: CGRect?
   #if DEBUG
     public var timing = CaptureTiming()
@@ -2270,6 +2489,12 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
     ViewIdentity(
       bounds: bounds, window: window, tab: controls.first(where: \.selectedTab)?.ref,
       followedID: followedID)
+  }
+  public func selectedNewTab(since previous: Frame?) -> Bool {
+    guard let previous, let window, window == previous.window,
+      let old = previous.identity.tab, let current = identity.tab, old != current
+    else { return false }
+    return controls.contains { $0.ref == old } && !previous.controls.contains { $0.ref == current }
   }
   public var application: String? {
     var process: pid_t = 0
@@ -2386,9 +2611,13 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
     case settling
   }
   public func recheck(_ next: Frame, step: Step, reviewed: Bool = false) -> Recheck {
-    guard identity == next.identity else { return .changed }
+    guard identity == next.identity, grid == next.grid else { return .changed }
+    if step.op == .double, let selected = canvasCell, selected.box.contains(step.location(in: bounds)) {
+      guard keyboardFocus == next.keyboardFocus, selected == next.canvasCell else { return .changed }
+    }
     if step.element == nil, step.op == .key || step.op == .type || step.op == .menu {
-      guard keyboardFocus == next.keyboardFocus else { return .changed }
+      guard keyboardFocus == next.keyboardFocus, canvasCell == next.canvasCell,
+        ambiguousCanvas == next.ambiguousCanvas else { return .changed }
     }
     // Find widgets can finish populating unrelated toolbar items during
     // review. For entry alone, require the same focused search field. The
@@ -2403,6 +2632,9 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
           step.isSearchEntry(in: field.label)
         else { return .changed }
       }
+    }
+    if reviewed, let grid, step.op == .key, step.element == nil, step.text == "delete" {
+      return grid.recheck(self, next)
     }
     // A PDF can still be repainting at the end of a zoom. Limit this exception
     // to navigation and selection with exactly the same native controls.
@@ -2426,6 +2658,24 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
         zip(controls, next.controls).allSatisfy({ $0.rect == $1.rect })
       { return .same }
       return targetArea(next, step: step) ?? .changed
+    }
+    // A blinking caret is common while committing a cell. Tab can use
+    // the same native editor, selection, contents and all unchanged controls.
+    if step.op == .key, step.text == "tab", !reviewed, window != nil, document == nil,
+      dialog == nil, next.dialog == nil, sameControls(as: next), let field = steadyField(next),
+      field.selection != nil, unmasked(field.rect), GridCell.enclosing(field)?.selected == true
+    { return form(next) }
+    // A drawing surface may animate a caret, collaborator or save badge
+    // while leaving a cell. The selection, editor, value bar and form must all agree.
+    if !reviewed, step.op == .key, step.element == nil, ["tab", "shift+tab", "escape", "down"].contains(step.text),
+      let editor = canvasCell?.editor
+    {
+      guard document != nil, document == next.document, documentTitle == next.documentTitle,
+        dialog == nil, next.dialog == nil, masks == next.masks,
+        let field = steadyField(next), field.ref == editor, field.selection != nil,
+        canReference(field), next.canReference(field), !next.newControl(over: field, since: self)
+      else { return .changed }
+      return form(next)
     }
     if step.navigationKey {
       return window != nil && controls.count == next.controls.count
@@ -2584,7 +2834,10 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
     guard identity == next.identity else { return .changed }
     let fields = formControls.filter { $0.editable || $0.choice != nil }
     let latest = next.formControls.filter { $0.editable || $0.choice != nil }
-    guard fields.count == latest.count, zip(fields, latest).allSatisfy({ $0.same(as: $1) })
+    let samePage = document != nil && document == next.document
+      && documentTitle != nil && documentTitle == next.documentTitle
+    guard fields.count == latest.count,
+      zip(fields, latest).allSatisfy({ $0.same(as: $1, sameFormDocument: samePage) })
     else { return .changed }
     guard fields.contains(where: { $0.editable && $0.valueHash == nil }) else { return .same }
     guard pixelSource != .absent, next.pixelSource != .absent else { return .needsPixels }
@@ -2596,6 +2849,11 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
 @_spi(Raystep) public final class HeldInput {
   public init() {}
   public var edits = FormEdits()
+  var submitted: SearchSubmission?
+
+  func checkSubmission(_ next: SearchSubmission?) throws {
+    if let next, next == submitted { throw Issue.searchSubmitted }
+  }
   /// Bind consecutive edits to the intended selection. A Return only
   /// establishes a new insertion point once the next view proves it.
   public enum TextAnchor {
@@ -2699,6 +2957,7 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
     revision &+= 1
     selection = nil
     edits = FormEdits()
+    submitted = nil
     if let mouse { liftMouse(at: mouse.anchor, cancelling: true) }
     while !keys.isEmpty { liftKey(at: keys.count - 1) }
   }

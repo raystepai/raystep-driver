@@ -42,10 +42,12 @@ extension Step {
 /// never the text. A named write does not move the keyboard to that field.
 @_spi(Raystep) public struct FormEdits {
   private var view: Frame.ViewIdentity?
-  private enum Entry { case focus, insertion, replacement }
+  private enum Entry { case focus, insertion, replacement, canvas }
   private var last: (field: Control, entry: Entry)?
   private var webEdit: WebEdit?
   private var values = [AXUIElement: Int]()
+  private var restored = [AXUIElement: (value: Int, label: Int)]()
+  private var drafts = [AXUIElement: DraftField]()
   private var cell: GridCell?
 
   mutating func open(_ cell: GridCell, in frame: Frame) {
@@ -56,21 +58,60 @@ extension Step {
 
   mutating func record(
     _ field: Control, in frame: Frame, expected: String? = nil, named: Bool = false,
-    webEdit: WebEdit? = nil
+    webEdit: WebEdit? = nil, canvas: Bool = false
   ) {
     guard field.formField, frame.window != nil else { return }
-    if view != frame.identity { values.removeAll() }
+    if view != frame.identity {
+      values.removeAll()
+      restored.removeAll()
+      drafts.removeAll()
+    }
     view = frame.identity
-    last = (field, expected == nil ? .focus : named ? .replacement : .insertion)
+    last = (field, canvas ? .canvas : expected == nil ? .focus : named ? .replacement : .insertion)
     self.webEdit = webEdit
     cell = GridCell.enclosing(field)
-    if let expected { values[field.ref] = expected.hashValue }
+    if let expected {
+      values[field.ref] = expected.hashValue
+      restored[field.ref] = nil
+      drafts[field.ref] = named ? DraftField(field, in: frame) : nil
+    }
+  }
+
+  /// Keep the failed value pending for Save and Return. Only a later,
+  /// independently requested field edit can leave the original value alone.
+  public mutating func noteRollback(_ field: Control, in frame: Frame, expected: Int) {
+    guard view == frame.identity, cell == nil, let last, last.entry == .replacement,
+      last.field.ref == field.ref, last.field.label == field.label, values[field.ref] == expected,
+      let original = last.field.valueHash, field.valueHash == original, original != expected,
+      frame.canReference(field), field.editable, !field.keyboardOnly, !field.searchBox, !field.addressBar,
+      !secure(field.ref), !CaptureScope.sensitiveLabel(field.label), !ControlLabel.protectedField(field.fieldName)
+    else { return }
+    restored[field.ref] = (original, field.label.hashValue)
+  }
+
+  /// A previous write in this turn or conversation can be revised only
+  /// while it still belongs to the same composer and has the verified value.
+  public func wrote(_ item: DraftField, in frame: Frame) throws -> Bool {
+    guard view == frame.identity, let draft = drafts[item.ref] else { return false }
+    guard draft == item, let expected = values[item.ref],
+      frame.controls.contains(where: { $0.ref == item.ref && $0.valueHash == expected })
+    else { throw Issue.editorChanged }
+    return true
   }
 
   public func original(_ field: Control, in frame: Frame) -> AXUIElement? {
     guard field.editable, view == frame.identity, last?.entry == .replacement, let webEdit,
       webEdit.replacement(in: frame)?.ref == field.ref else { return nil }
     return webEdit.field.ref
+  }
+
+  public mutating func movedCanvas(_ step: Step, from before: Frame, to after: Frame) {
+    guard step.op == .key, let key = step.text, view == before.identity, view == after.identity,
+      let last, last.entry == .canvas, let old = before.canvasCell, old.editor == last.field.ref,
+      let next = after.canvasCell, old.moved(to: next, key: key)
+    else { return }
+    values[last.field.ref] = nil
+    self.last = nil
   }
 
   /// A direct focus request on an empty field, an exact selection, or
@@ -90,6 +131,9 @@ extension Step {
       field.selection != nil
     else { return false }
     if let selected { return selected.same(as: field) }
+    if let cell, last == nil, view == frame.identity, field.valueHash == "".hashValue,
+      cell.selected, GridCell.enclosing(field)?.cell == cell.cell
+    { return true }
     // Drive can now write directly to a visible, empty web input too.
     // A keyboard-only editor still needs the usual wait.
     guard mode == .background || (!field.keyboardOnly && field.webField) else { return false }
@@ -104,7 +148,7 @@ extension Step {
 
   /// Check the whole series before the next edit or submission. A successful
   /// readback of the last write alone cannot detect a rollback of an earlier one.
-  mutating func check(_ step: Step, in frame: Frame) throws {
+  public mutating func check(_ step: Step, in frame: Frame, newFill: Bool = false) throws {
     // Moving the pointer or scrolling through a form leaves the edits pending.
     guard let view, step.op != .scroll, step.op != .move else { return }
     let field = frame.actionTarget(step)
@@ -132,8 +176,14 @@ extension Step {
         self.last = (replacement, last.entry)
       }
       guard values.allSatisfy({ ref, value in
-        correcting && field?.ref == ref
-          || controls.contains { $0.ref == ref && $0.valueHash == value }
+        if correcting && field?.ref == ref { return true }
+        if let prior = restored[ref] {
+          return newFill && step.op == .type && step.element != nil && controls.contains {
+            $0.ref == ref && $0.label.hashValue == prior.label && $0.valueHash == prior.value
+              && $0.editable && frame.canReference($0) && !secure($0.ref)
+          }
+        }
+        return controls.contains { $0.ref == ref && $0.valueHash == value }
       }) else { throw Issue.editorChanged }
 
       let enter = step.op == .key && step.text == "return"
@@ -159,9 +209,17 @@ extension Step {
       }
     }
 
-    // Tab commits a cell. Within a form it only changes focus, and the
-    // new field can still undo an earlier edit.
-    if cell == nil && (tab || nextField || choice) {
+    // An arrow can move just the caret. Keep the guard for outlined
+    // cells until movedCanvas verifies the requested neighbour.
+    if step.op == .key, let last, last.entry == .canvas, frame.canvasCell?.editor == last.field.ref,
+      tab || movement || step.text == "return"
+    { return }
+    // In a form, Tab only changes focus. The new field can undo an earlier edit.
+    if tab, let last, last.entry == .canvas {
+      // The temporary editor closes on commit. Other form edits still matter.
+      values[last.field.ref] = nil
+      self.last = nil
+    } else if cell == nil && (tab || nextField || choice) {
       last = nil
     } else if !movement && step.op != .type && !select {
       self = FormEdits()
@@ -169,14 +227,240 @@ extension Step {
   }
 }
 
+/// A message composer has a separate delivery control. Bind draft edits
+/// to the actual text field and its container, never to an app or URL.
+@_spi(Raystep) public struct DraftField: Equatable {
+  let ref: AXUIElement
+  private let root, delivery: AXUIElement
+  private let document, form: AXUIElement?
+  private let name: String
+
+  public func sharesComposer(with other: DraftField) -> Bool {
+    root == other.root && delivery == other.delivery
+  }
+
+  public init?(_ field: Control, in frame: Frame) {
+    guard field.editable, !field.keyboardOnly, field.writableValue, frame.canReference(field),
+      frame.grid == nil, frame.canvasCell == nil, frame.editingAddress == nil,
+      (field.label.hasPrefix("AXTextField ") && field.fieldName == "subject")
+        || (field.label.hasPrefix("AXTextArea ") && ["body", "message", "message body"].contains(field.fieldName)),
+      !secure(field.ref), let area = field.dialogAncestor ?? field.searchArea
+        ?? (field.webField ? nil : frame.window)
+    else { return nil }
+    let buttons = frame.controls.filter {
+      $0.label.hasPrefix("AXButton ") && $0.fieldName == "send"
+        && frame.canReference($0) && lies($0.ref, in: area)
+    }
+    guard buttons.count == 1, let button = buttons.first, button.ref != field.ref else { return nil }
+    root = area
+    ref = field.ref
+    name = field.fieldName
+    delivery = button.ref
+    document = field.webArea
+    form = field.searchArea
+  }
+
+  /// Focusing a field can collapse a header either before or during
+  /// selection. Reacquire it from a new view, never by its old coordinates.
+  /// This runs only before the first text event. No retry of the selection.
+  @MainActor func movedField(
+    _ field: Control, in frame: Frame, on target: Target, selected: Bool
+  ) async throws -> Control {
+    guard document != nil, field.ref == ref, bounds(ref) != field.rect,
+      frame.group(field).count == 1, field.valueHash != nil
+    else { throw ViewChanged(beforeFill: true) }
+    let fresh = try await target.currentState().0
+    try Task.checkCancellation()
+    guard fresh.identity == frame.identity, fresh.dialogOwner == frame.dialogOwner,
+      fresh.keyboardFocus == ref, let next = fresh.controls.first(where: { $0.ref == ref }),
+      next.focused, next.rect.size == field.rect.size, next.rect.minX == field.rect.minX,
+      next.label == field.label, next.valueHash == field.valueHash, fresh.group(next).count == 1,
+      DraftField(next, in: fresh) == self, plainText(next)
+    else { throw ViewChanged(beforeFill: true) }
+    if selected {
+      guard let range = next.selectedRange, range.location == 0, range.length > 0,
+        let text = attribute(ref, "AXValue") as? String, range.length == text.utf16.count
+      else { throw ViewChanged(beforeFill: true) }
+    }
+    return next
+  }
+
+  /// A plain web paragraph may expose its text again as one static
+  /// child. Reject formatting runs, links, attachments and partial values.
+  public func plainText(_ field: Control) -> Bool {
+    guard field.ref == ref, let text = attribute(ref, "AXValue") as? String,
+      field.valueHash == text.hashValue, !CaptureScope.sensitiveLabel(text),
+      let children = attribute(ref, "AXChildren") as? [AXUIElement]
+    else { return false }
+    if children.isEmpty { return true }
+    guard document != nil, children.count == 1, var leaf = children.first else { return false }
+    // A restored paragraph may be inside one anonymous block. A named
+    // group, control, link or multiple runs are not a plain paragraph.
+    if attribute(leaf, "AXRole") as? String == "AXGroup" {
+      guard !secure(leaf), attribute(leaf, "AXSubrole") == nil,
+        attribute(leaf, "AXURL") == nil,
+        ["AXTitle", "AXDescription", "AXValue"].allSatisfy({
+          (attribute(leaf, $0) as? String ?? "").isEmpty
+        }), let nodes = attribute(leaf, "AXChildren") as? [AXUIElement],
+        nodes.count == 1, let child = nodes.first
+      else { return false }
+      leaf = child
+    }
+    guard attribute(leaf, "AXRole") as? String == "AXStaticText",
+      (attribute(leaf, "AXChildren") as? [AXUIElement])?.isEmpty == true,
+      !secure(leaf), let value = attribute(leaf, "AXValue") as? String,
+      value.utf8.elementsEqual(text.utf8) else { return false }
+    return true
+  }
+}
+
+extension Frame {
+  /// An empty argument is never a request to erase text. Check the
+  /// exact visible field and the live value without focusing or typing.
+  public func verifiedBlank(_ name: String) throws -> Control {
+    let label = ControlLabel.normalized(name)
+    let matches = controls.filter { $0.editable && $0.fieldName == label }
+    guard grid == nil, editingAddress == nil, !label.isEmpty, !name.hasPrefix("@"),
+      matches.count == 1, let field = matches.first,
+      canReference(field), !field.keyboardOnly, !field.addressBar, !field.searchBox,
+      !CaptureScope.sensitiveLabel(field.label), !ControlLabel.protectedField(label),
+      field.valueHash == "".hashValue, field.hasText(""), GridCell.enclosing(field) == nil
+    else {
+      throw Issue("No input sent. Couldn't verify a blank field. Leave it alone. Never fill empty text.")
+    }
+    return field
+  }
+}
+
+/// A page can move a field into a different form or replace it with a
+/// lookalike between a spoken interruption and the next tool request.
+/// Keep only control references and fingerprints for that interval.
+@_spi(Raystep) public struct InterruptedField {
+  private let view: Frame.ViewIdentity
+  private let ref: AXUIElement
+  private let area: AXUIElement?
+  private let label: Int
+  private let value: Int?
+  private let pending: Int
+
+  public init(_ field: Control, text: String, in frame: Frame, area: AXUIElement?) {
+    view = frame.identity
+    ref = field.ref
+    self.area = area
+    label = field.fieldName.hashValue
+    value = field.valueHash
+    pending = ControlLabel.normalized(text).hashValue
+  }
+
+  public func check(_ field: Control, text: String, in frame: Frame) throws {
+    guard ControlLabel.normalized(text).hashValue == pending else { return }
+    let sameLabel = field.fieldName.hashValue == label
+    guard field.ref == ref || (sameLabel && frame.identity == view) else { return }
+    guard frame.identity == view, field.ref == ref, sameLabel, field.formArea == area,
+      field.valueHash == value, frame.canReference(field)
+    else { throw ViewChanged() }
+  }
+}
+
+/// A tool can fill several fields, or skip one that's already correct.
+/// Retain only fingerprints, including which other visible fields were
+/// populated. A later edit can clear a value the model didn't have to type.
+@_spi(Raystep) public struct LiveFields {
+  // A web form can echo an edit and roll it back on a deferred validation
+  // timer. Cover one upload interval before a button or a success report.
+  public static let validation: Duration = .seconds(1)
+
+  public init() {}
+
+  public struct Change: LocalizedError {
+    public init(detail: String = "Couldn't verify all requested fields.") { self.detail = detail }
+    public var detail: String
+    public var errorDescription: String? { detail }
+  }
+  private var view: Frame.ViewIdentity?
+  private var values = [AXUIElement: Int]()
+  private var requested = [AXUIElement: (label: Int, area: AXUIElement?, blank: Bool)]()
+  public var isEmpty: Bool { values.isEmpty }
+
+  public mutating func add(_ field: Control, value: String, in frame: Frame) {
+    add(field, value: value, in: frame, area: field.formArea)
+  }
+
+  public mutating func add(_ field: Control, value: String, in frame: Frame, area: AXUIElement?) {
+    if view == nil {
+      view = frame.identity
+      // Preserve existing values in this form, even when the model skips
+      // them. A separate form or search widget can update independently.
+      if !field.addressBar && !field.searchBox {
+        for other in frame.controls {
+          guard other.editable, other.ref != field.ref, !other.keyboardOnly, !other.addressBar,
+            let hash = other.valueHash, hash != "".hashValue, frame.canReference(other),
+            !other.searchBox, other.formArea == area
+          else { continue }
+          values[other.ref] = hash
+        }
+      }
+    }
+    requested[field.ref] = (field.label.hashValue, area, value.isEmpty)
+    values[field.ref] = value.hashValue
+  }
+
+  public func check(_ frame: Frame, edits: FormEdits, reporting: Bool = false) throws {
+    guard view == frame.identity else { throw Change() }
+    let controls = frame.formControls
+    func changed(_ field: Control) -> Change {
+      guard !field.keyboardOnly, frame.canReference(field), !CaptureScope.sensitiveLabel(field.label)
+      else { return Change() }
+      let reason = field.valueHash == "".hashValue ? " is empty." : " changed during entry."
+      return Change(detail: field.displayName + reason)
+    }
+    for (ref, value) in values {
+      guard let field = controls.first(where: { $0.ref == ref })
+        ?? controls.first(where: { edits.original($0, in: frame) == ref }),
+        field.editable, field.valueHash != nil else { throw Change() }
+      if reporting && (!frame.canReference(field) || CaptureScope.sensitiveLabel(field.label)
+        || ControlLabel.protectedField(field.fieldName)) { throw Change() }
+      if field.valueHash != value { throw changed(field) }
+      if let target = requested[ref] {
+        guard frame.canReference(field), field.label.hashValue == target.label, field.formArea == target.area,
+          !target.blank || (try? frame.verifiedBlank(field.fieldName))?.ref == ref
+        else { throw Change() }
+      }
+    }
+  }
+
+  public func noteRollback(in frame: Frame, edits: inout FormEdits) {
+    guard view == frame.identity, requested.count == 1, let (ref, target) = requested.first,
+      let expected = values[ref], let field = frame.controls.first(where: { $0.ref == ref }),
+      field.formArea == target.area, field.label.hashValue == target.label
+    else { return }
+    edits.noteRollback(field, in: frame, expected: expected)
+  }
+}
+
 extension Control {
-  public var selectedRange: CFRange? {
+  public var formArea: AXUIElement? { searchArea ?? webArea }
+
+  public var selectedRange: CFRange? { Self.range(selection) }
+
+  private static func range(_ selection: CFTypeRef?) -> CFRange? {
     var range = CFRange()
     guard let selection, CFGetTypeID(selection) == AXValueGetTypeID(),
       AXValueGetValue(selection as! AXValue, .cfRange, &range),
       range.location >= 0, range.length >= 0
     else { return nil }
     return range
+  }
+
+  // Read both measurements together without asking for the text itself.
+  public var wholeTextVisible: Bool {
+    var result: CFArray?
+    let keys = ["AXVisibleCharacterRange", "AXNumberOfCharacters"] as CFArray
+    guard AXUIElementCopyMultipleAttributeValues(ref, keys, [], &result) == .success,
+      let values = result as? [AnyObject], values.count == 2,
+      let visible = Self.range(values[0]), let count = values[1] as? Int
+    else { return false }
+    return visible.location == 0 && visible.length == count
   }
 
   // A web input used only for typing can measure zero or one point.
@@ -187,10 +471,23 @@ extension Control {
 
   // Some canvas editors expose an empty line as a zero-width marker and a
   // newline. A key replaces the marker. AXSelectedText can be silently ignored.
-  var emptyWebLine: Bool {
-    focused && !keyboardOnly && label.hasPrefix("AXTextArea ")
+  public var emptyWebLine: Bool {
+    focused && !keyboardOnly
+      && (label.hasPrefix("AXTextArea ") || (label.hasPrefix("AXComboBox ")
+        && GridAddress(fieldName) != nil && CanvasEntry.region(self) != nil))
       && valueHash == "\u{FEFF}\n".hashValue && webField
       && selectedRange?.location == 0 && selectedRange?.length == 0
+  }
+
+  /// Some contenteditable fields expose their single empty line as a
+  /// newline even before focus. Exclude rich content and input proxies.
+  public func blankWebEditor(in frame: Frame) -> Bool {
+    guard valueHash == "\n".hashValue, editable, !keyboardOnly, label.hasPrefix("AXTextArea "),
+      frame.inActiveDialog(self), frame.unmasked(rect), webField, writableValue, hasText("\n"),
+      attribute(ref, "AXNumberOfCharacters") as? Int == 1,
+      let children = attribute(ref, "AXChildren") as? [AXUIElement], children.isEmpty
+    else { return false }
+    return true
   }
 
   /// Rich web editors can expose plain AXValue alongside formatted children.
@@ -428,5 +725,49 @@ extension Control {
       end.length == 0, end.location == start.location + text.utf16.count
     else { return nil }
     return updated
+  }
+}
+
+// Compare the field and its contents, never page pixels. Search results
+// change the screen without changing the query the person just submitted.
+struct SearchSubmission: Equatable {
+  let field: AXUIElement
+  let value: Int
+  let request: String?
+}
+
+@_spi(Raystep) public extension Issue {
+  static let searchSubmitted = Issue(
+    "This search was already submitted. Inspect the results. Do not submit the same query again.")
+}
+
+@_spi(Raystep) extension Frame {
+  public var pairedSearchButton: Step? {
+    guard let field = controls.first(where: { $0.searchBox && $0.ref == keyboardFocus }) else { return nil }
+    return searchButton(for: field)
+  }
+  public func searchButton(for field: Control) -> Step? {
+    guard let area = field.searchArea else { return nil }
+    let buttons = controls.indices.filter { controls[$0].searchButton && controls[$0].searchArea == area }
+    guard buttons.count == 1, let index = buttons.first else { return nil }
+    return try? Step(op: .press, element: index + 1).validate()
+  }
+
+  func submission(_ step: Step, request: String?) -> SearchSubmission? {
+    let field: Control
+    if step == .returnKey {
+      guard let focused = controls.first(where: { $0.ref == keyboardFocus && $0.searchBox })
+      else { return nil }
+      field = focused
+    } else {
+      guard step.op == .press || step.plainClick, let button = actionTarget(step),
+        button.searchButton else { return nil }
+      let area = button.formArea
+      let fields = controls.filter { $0.searchBox && $0.formArea == area }
+      guard fields.count == 1, let only = fields.first else { return nil }
+      field = only
+    }
+    guard let value = field.valueHash, value != "".hashValue else { return nil }
+    return SearchSubmission(field: field.ref, value: value, request: request)
   }
 }

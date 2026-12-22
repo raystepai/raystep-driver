@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 
 public struct Issue: LocalizedError, Equatable {
+  public static let invalidPixelPoint = Issue("Raystep skipped this input because a point was incomplete or outside the shared view.")
   public let errorDescription: String?
   public init(_ message: String) { errorDescription = message }
 }
@@ -25,6 +26,23 @@ public enum Op: String, Codable {
     ].contains(self)
   }
 }
+/// Dimensions of the exact image provided to a caller using pixel coordinates.
+public struct PixelGrid {
+  public let width, height: Int
+  public init(width: Int, height: Int) {
+    self.width = width
+    self.height = height
+  }
+
+  /// A pixel position in this screenshot as Raystep’s 0–999 grid.
+  public func grid(_ x: Double, _ y: Double) -> (Int, Int)? {
+    guard x.isFinite, y.isFinite, x >= 0, y >= 0, x < Double(width), y < Double(height) else {
+      return nil
+    }
+    return (min(999, Int(x * 1000 / Double(width))), min(999, Int(y * 1000 / Double(height))))
+  }
+}
+
 public struct Step: Codable, Equatable {
   public static let controlLimit = 100
   public let op: Op
@@ -99,6 +117,9 @@ public struct Step: Codable, Equatable {
       ].contains(control.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "….")))
   }
   public static func parse(_ line: String) throws -> Step {
+    try parse(line, pixels: nil)
+  }
+  public static func parse(_ line: String, pixels: PixelGrid?) throws -> Step {
     guard var step = try? JSONDecoder().decode(Step.self, from: Data(line.utf8)),
       step.reviewReason == nil
     else {
@@ -107,6 +128,19 @@ public struct Step: Codable, Equatable {
     }
     if step.op == .key || step.op == .hold || step.op == .release {
       step.text = step.text.map(Keyboard.chord)
+    }
+    // Only convert when the request explicitly asked for image pixels. An
+    // out-of-bounds proposal must never be clamped onto another control.
+    if let pixels {
+      func grid(_ x: Int?, _ y: Int?) throws -> (Int?, Int?) {
+        if x == nil && y == nil { return (nil, nil) }
+        guard let x, let y, let point = pixels.grid(Double(x), Double(y)) else {
+          throw Issue.invalidPixelPoint
+        }
+        return point
+      }
+      (step.x, step.y) = try grid(step.x, step.y)
+      (step.x2, step.y2) = try grid(step.x2, step.y2)
     }
     return try step.validate()
   }
