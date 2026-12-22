@@ -6,9 +6,10 @@ Write the smallest failing test first. Prefer a fix based on a control's capabil
 
 This repository owns macOS observation, control matching, input, verification and their tests. Make shared changes here first. Consumers should pin a tested release and keep product-specific decisions such as model selection in their own applications.
 
-Run these checks from the checkout.
+Run these checks locally before you submit a pull request. GitHub Actions runs only when maintainers push a release tag such as `v0.2.0`.
 
 ```sh
+python3 benchmarks/test_score.py
 swift test
 swift build -c release
 python3 scripts/test_stdio.py .build/release/raystep-driver
