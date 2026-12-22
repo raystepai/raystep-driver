@@ -18,18 +18,23 @@ extension CGRect {
 enum WalkRegion {
   case ordinary, navigation, visible
 
-  private static let allowance = 96
+  private static func allowance(for children: Int) -> Int {
+    // A large group can consume all the spare slots before the walk
+    // reaches a visible row with a single link. Keep a small reserve for
+    // containers that can finish in one slot.
+    children == 1 ? 128 : 96
+  }
 
   var limit: Int { self == .navigation ? 500 + 64 : 500 }
 
-  func canAppend(count: Int, extra: Int) -> Bool {
-    count - extra < limit || (self == .visible && extra < Self.allowance)
+  func canAppend(count: Int, extra: Int, children: Int) -> Bool {
+    count - extra < limit || (self == .visible && extra < Self.allowance(for: children))
   }
 
   /// A bounds request crosses processes. Only make one if the children
   /// could actually use some of the visible allowance.
   static func needsBounds(count: Int, extra: Int, children: Int) -> Bool {
-    children > 0 && extra < allowance && count - extra + children > ordinary.limit
+    children > 0 && extra < allowance(for: children) && count - extra + children > ordinary.limit
   }
 
   func entering(_ subrole: String?, available: Bool, visible: @autoclosure () -> Bool = false) -> Self {

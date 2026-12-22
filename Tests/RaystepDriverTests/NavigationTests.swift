@@ -51,7 +51,7 @@ final class NavigationTests: XCTestCase {
     let root = WalkRegion.ordinary
     for role: String? in [nil, "AXDocumentArticle", "AXContentList", "AXLandmarkMain"] {
       let card = root.entering(role, available: true, visible: true)
-      XCTAssertTrue(card.canAppend(count: 500, extra: 0))
+      XCTAssertTrue(card.canAppend(count: 500, extra: 0, children: 3))
       XCTAssertEqual(card.entering(nil, available: true, visible: false), .ordinary)
       XCTAssertEqual(root.entering(role, available: false, visible: true), .ordinary)
       XCTAssertEqual(root.entering(role, available: true, visible: false), .ordinary)
@@ -62,7 +62,7 @@ final class NavigationTests: XCTestCase {
   func testBoundsChecksStartOnlyWhenTheChildrenWouldExceedTheOrdinaryLimit() {
     XCTAssertFalse(WalkRegion.needsBounds(count: 100, extra: 0, children: 400))
     XCTAssertTrue(WalkRegion.needsBounds(count: 100, extra: 0, children: 401))
-    XCTAssertFalse(WalkRegion.needsBounds(count: 596, extra: 96, children: 1))
+    XCTAssertFalse(WalkRegion.needsBounds(count: 596, extra: 96, children: 2))
     XCTAssertFalse(WalkRegion.needsBounds(count: 564, extra: 0, children: 0))
     XCTAssertTrue(WalkRegion.needsBounds(count: 595, extra: 95, children: 1))
     for region in [WalkRegion.ordinary, .navigation] {
@@ -74,6 +74,17 @@ final class NavigationTests: XCTestCase {
       XCTFail("An unavailable or navigation branch does not need a bounds check.")
       return true
     }
+  }
+
+  func testLargeGroupsLeaveSomeCapacityForLaterSingleChildContainers() {
+    let visible = WalkRegion.visible
+    XCTAssertTrue(visible.canAppend(count: 595, extra: 95, children: 30))
+    XCTAssertFalse(visible.canAppend(count: 596, extra: 96, children: 30))
+    XCTAssertTrue(WalkRegion.needsBounds(count: 596, extra: 96, children: 1))
+    XCTAssertTrue(visible.canAppend(count: 596, extra: 96, children: 1))
+    XCTAssertFalse(WalkRegion.ordinary.canAppend(count: 596, extra: 96, children: 1))
+    XCTAssertFalse(WalkRegion.needsBounds(count: 628, extra: 128, children: 1))
+    XCTAssertFalse(visible.canAppend(count: 628, extra: 128, children: 1))
   }
 
   func testOnlyVisibleSectionBranchesGetExtraRoom() {
@@ -94,13 +105,13 @@ final class NavigationTests: XCTestCase {
   }
 
   func testSectionAndNavigationDoNotSpendEachOthersSlots() {
-    XCTAssertTrue(WalkRegion.visible.canAppend(count: 500, extra: 0))
-    XCTAssertFalse(WalkRegion.ordinary.canAppend(count: 500, extra: 0))
-    XCTAssertTrue(WalkRegion.navigation.canAppend(count: 596, extra: 96))
-    XCTAssertFalse(WalkRegion.visible.canAppend(count: 596, extra: 96))
-    XCTAssertTrue(WalkRegion.visible.canAppend(count: 564, extra: 0))
-    XCTAssertFalse(WalkRegion.navigation.canAppend(count: 564, extra: 0))
-    XCTAssertFalse(WalkRegion.visible.canAppend(count: 660, extra: 96))
+    XCTAssertTrue(WalkRegion.visible.canAppend(count: 500, extra: 0, children: 2))
+    XCTAssertFalse(WalkRegion.ordinary.canAppend(count: 500, extra: 0, children: 2))
+    XCTAssertTrue(WalkRegion.navigation.canAppend(count: 596, extra: 96, children: 2))
+    XCTAssertFalse(WalkRegion.visible.canAppend(count: 596, extra: 96, children: 2))
+    XCTAssertTrue(WalkRegion.visible.canAppend(count: 564, extra: 0, children: 2))
+    XCTAssertFalse(WalkRegion.navigation.canAppend(count: 564, extra: 0, children: 2))
+    XCTAssertFalse(WalkRegion.visible.canAppend(count: 660, extra: 96, children: 2))
   }
 
   func testAClippedLinkIsNotAnInputTarget() {

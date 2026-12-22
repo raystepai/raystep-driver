@@ -728,7 +728,9 @@ import ScreenCaptureKit
             && bounds(element)?.intersection(viewport ?? .null).hasTargetArea == true)
         for child in node.children {
           let early = prefer && priority.count < 64
-          if !early && !branch.canAppend(count: queue.count, extra: extra) { break }
+          if !early && !branch.canAppend(count: queue.count, extra: extra, children: node.children.count) {
+            break
+          }
           if available, node.role == "AXList" { listChildren.insert(child) }
           guard seen.insert(child).inserted else { continue }
           if !early, queue.count - extra >= branch.limit { extra += 1 }
