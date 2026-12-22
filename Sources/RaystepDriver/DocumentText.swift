@@ -68,9 +68,38 @@ public struct DocumentText {
     rows = result.map { $0.sorted { $0.box.minX < $1.box.minX } }
   }
 
+  private static let limit = 480
+
+  private static func format(_ row: [Line]) -> String {
+    row.map(\.text).joined(separator: " | ")
+  }
+
   public var excerpt: String {
-    let text = rows.map { $0.map(\.text).joined(separator: " | ") }.joined(separator: "\n")
-    return String(text.prefix(480))
+    String(rows.map(Self.format).joined(separator: "\n").prefix(Self.limit))
+  }
+
+  /// Read the lower edge without turning a partial number into a different
+  /// price or identifier. Keep complete rows in their original order.
+  public var trailingExcerpt: String { Self.trailing(rows) }
+
+  /// A reading aid for changing pages. Only include rows with newly seen
+  /// text. A missing reading or a change in recognition is never proof of
+  /// an action. The caller must check that both views show the same page.
+  public func changes(since previous: Self) -> String {
+    let known = Set(previous.rows.joined().map(\.text))
+    return Self.trailing(rows.filter { row in row.contains { !known.contains($0.text) } })
+  }
+
+  private static func trailing(_ rows: [[Line]]) -> String {
+    var result = [String]()
+    var remaining = limit
+    for row in rows.reversed() {
+      let text = format(row)
+      guard text.count <= remaining else { break }
+      result.append(text)
+      remaining -= text.count + 1
+    }
+    return result.reversed().joined(separator: "\n")
   }
 
   public struct Cell {

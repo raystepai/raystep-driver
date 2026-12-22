@@ -24,6 +24,43 @@ final class DocumentTextTests: XCTestCase {
     XCTAssertEqual(DocumentText(lines, image: image, page: .zero, masks: []).excerpt, "")
   }
 
+  func testTrailingExcerptPreservesScreenOrderAndWholePrices() {
+    let banner = line(String(repeating: "a", count: 446) + " 109.99", 0.3, 0.62)
+    let footer = [
+      line("Guide to summer walks", 0.3, 0.34),
+      line("19.99", 0.7, 0.34),
+      line("Page 1 of 2", 0.4, 0.20), line("Next", 0.7, 0.20),
+    ]
+    let text = DocumentText([banner] + footer.reversed(), image: image, page: page, masks: [])
+    XCTAssertFalse(text.excerpt.contains("Next"))
+    XCTAssertEqual(text.trailingExcerpt, "Guide to summer walks | 19.99\nPage 1 of 2 | Next")
+    let short = DocumentText(footer, image: image, page: page, masks: [])
+    XCTAssertEqual(short.trailingExcerpt, short.excerpt)
+    let long = line(String(repeating: "b", count: 540) + " 199.00", 0.3, 0.10)
+    let clipped = DocumentText(footer + [long], image: image, page: page, masks: [])
+    XCTAssertLessThanOrEqual(clipped.trailingExcerpt.count, 480)
+    XCTAssertFalse(clipped.trailingExcerpt.contains("99.00"))
+  }
+
+  func testChangedExcerptOnlyShowsCurrentVisibleTextWithItsRowContext() {
+    let banner = line(String(repeating: "a", count: 512), 0.31, 0.68)
+    func reading(_ message: String, _ y: CGFloat = 0.36, masks: [CGRect] = []) -> DocumentText {
+      let lines = [banner, line("Report", 0.28, y), line(message, 0.61, y),
+        line("Different window", 0.04, 0.42), line("Access token", 0.44, 0.20)]
+      return DocumentText(lines, image: image, page: page, masks: masks)
+    }
+    let old = reading("Pending")
+    XCTAssertEqual(reading("Pending", 0.29).changes(since: old), "")
+    XCTAssertEqual(reading("Still pending").changes(since: old), "Report | Still pending")
+    let masked = CGRect(x: 713, y: 354, width: 28, height: 12)
+    let current = reading("Ready")
+    XCTAssertEqual(current.changes(since: old), "Report | Ready")
+    XCTAssertEqual(reading("Ready", masks: [masked]).changes(since: old), "")
+    XCTAssertEqual(reading("Ready", masks: [page]).trailingExcerpt, "")
+    XCTAssertEqual(old.changes(since: current), "Report | Pending")
+    XCTAssertLessThanOrEqual(current.changes(since: DocumentText([], image: image, page: page, masks: [])).count, 480)
+  }
+
   func testRoundedCellTextStaysBoundToItsUnmaskedPageAndOneCell() {
     let image = CGRect(x: 0, y: 0, width: 1728, height: 1117)
     let cell = CGRect(x: 46, y: 381, width: 101, height: 21)
