@@ -42,11 +42,15 @@ public struct Permissions: Encodable {
   }
 
   public func observe(includeImage: Bool = false, seeking field: String? = nil) async throws -> Observation {
-    try await host.observe(includeImage: includeImage, seeking: field)
+    try await ControlMap.$readsDisclosures.withValue(host.learning) {
+      try await host.observe(includeImage: includeImage, seeking: field)
+    }
   }
 
   public func act(_ action: DriverAction, on view: UUID) async -> ActionResult {
-    await host.act(action, on: view)
+    await ControlMap.$readsDisclosures.withValue(host.learning) {
+      await host.act(action, on: view)
+    }
   }
 
   public func stop() { host.stop() }
@@ -77,6 +81,7 @@ public struct Permissions: Encodable {
 
   private var state = Sharing()
   private var map: ControlMap?
+  var learning: Bool { map != nil }
   private var frame: Frame?
   private var observing = false
   private var pending: Task<ActionResult, Never>?

@@ -42,6 +42,7 @@ class Session:
     def __init__(self, child, fixture, learning, *, boxes=BOXES, fields=PATHS):
         self.child, self.fixture, self.learning = child, fixture, learning
         self.boxes, self.fields = boxes, fields
+        self.routes = {}
         send(child, dict(tool="observe"))
         local_review.select(child.pid, fixture.marker, fixture.wid, True)
         require(receive(child).get("mode") == "Drive", "Wrong session mode")
@@ -110,6 +111,16 @@ def teach(session, parent, box):
     )
 
 
+def names(view):
+    return {c["label"].partition(" ")[2] for c in view["controls"]} & (BOXES | PATHS.keys())
+
+
+def remember(routes, before, opened, after):
+    """Cheap baseline for a static form. Attribute new names to the last verified press."""
+    for name in after - before:
+        routes[name] = routes.get(opened, ()) + (opened,)
+
+
 def choose(view, field, arm, allowed_path):
     targets = [c for c in view["controls"] if c["label"] == "AXTextField " + field]
     if targets:
@@ -120,11 +131,14 @@ def choose(view, field, arm, allowed_path):
         for c in view["controls"]
         if c.get("checked", c.get("expanded")) is False and c["label"].partition(" ")[2] in BOXES
     ]
-    if arm == "script":
+    if arm == "script" or (arm == "shortcut" and allowed_path):
         boxes = [c for c in boxes if c["label"].partition(" ")[2] in allowed_path]
+        if len(boxes) != 1:
+            return None, False
     if arm == "learn":
         boxes = [c for c in boxes if c["id"] == view.get("reveal")]
-    return (boxes[0], arm == "learn") if boxes else (None, False)
+    hinted = arm == "learn" or (arm == "shortcut" and bool(allowed_path))
+    return (boxes[0], hinted) if boxes else (None, False)
 
 
 def exercise(session, arm, case, block):
@@ -137,11 +151,18 @@ def exercise(session, arm, case, block):
     value = f"Sample {block}-{case}" if case > 4 else None
     actions = hints = 0
     opened = []
+    before = None
     start = time.perf_counter()
     sent = False
     for _ in range(len(BOXES) + 1):
         view = session.observe(field)
-        item, hinted = choose(view, field, arm, PATHS[field] if arm == "script" else ())
+        if arm == "shortcut":
+            visible = names(view)
+            if before is not None:
+                remember(session.routes, before, opened[-1], visible)
+            before = visible
+        path = PATHS[field] if arm == "script" else session.routes.get(field, ())
+        item, hinted = choose(view, field, arm, path)
         if not item:
             break
         hints += int(hinted)
@@ -174,7 +195,8 @@ def exercise(session, arm, case, block):
     )
 
 
-def run(output, blocks):
+def run(output, blocks, shortcut=False):
+    arms = WORKFLOW_ARMS + (("shortcut",) if shortcut else ())
     columns = "block arm phase case target action actions hints first second clean verified ms load_1m".split()
     writer = csv.DictWriter(output, fieldnames=columns, lineterminator="\n")
     writer.writeheader()
@@ -196,7 +218,7 @@ def run(output, blocks):
     with sync_playwright() as pw:
         for i in range(blocks):
             block = i + 1
-            for arm in WORKFLOW_ARMS[i:] + WORKFLOW_ARMS[:i]:
+            for arm in arms[i:] + arms[:i]:
                 learning = arm == "learn"
                 driver = os.environ["RAYSTEP_2_DRIVER" if learning else "RAYSTEP_DRIVER"]
                 browser = pw.chromium.launch(
@@ -230,8 +252,10 @@ if __name__ == "__main__":
         required=True,
         help="Allow local reviewed inputs in the disposable learning fixture",
     )
-    parser.add_argument("--blocks", type=int, choices=(1, 3), default=3)
+    parser.add_argument("--shortcut", action="store_true",
+                        help="Include a release client that remembers names after one opening")
+    parser.add_argument("--blocks", type=int, choices=(1, 3, 4))
     parser.add_argument("output", type=argparse.FileType("x"))
     args = parser.parse_args()
     with args.output:
-        run(args.output, args.blocks)
+        run(args.output, args.blocks or (4 if args.shortcut else 3), args.shortcut)

@@ -178,17 +178,18 @@ class Fixture:
     def focus_page(self):
         """Optional keyboard-focus control, once before the rotation and outside scoring."""
         self.guard()
-        # A new browser can leave OS keyboard focus in an address field even
-        # when the DOM reports the body. Only touch inert padding on our page.
-        require(self.url == (HERE / "fixture.html").as_uri()
-                and self.page.evaluate("document.elementFromPoint(700, 12).tagName") == "DIV",
-                "Expected empty fixture padding")
-        self.page.mouse.click(700, 12)
+        # Chrome can leave keyboard focus in the toolbar even after a DOM
+        # click. Run the fixture's normal setup once and verify native focus.
+        require(self.url == (HERE / "fixture.html").as_uri(), "Expected the local action fixture")
+        self.page.bring_to_front()
+        self.page.evaluate("prepare", ["scroll", 0])
         app = ax.AXUIElementCreateApplication(self.pid)
 
         def focused():
             item = local_review.get(app, "FocusedUIElement")
-            return local_review.get(item, "Role") in ("AXWebArea", "AXGroup")
+            if local_review.get(item, "Role") == "AXGroup":
+                item = local_review.get(item, "Parent")
+            return local_review.get(item, "Role") == "AXWebArea"
 
         local_review.wait(focused)
         self.guard()
@@ -415,7 +416,7 @@ if __name__ == "__main__":
     cli.add_argument("--blocks", type=int, choices=(1, 2), default=2)
     cli.add_argument("--raystep-2", action="store_true", help="Add Raystep 2.0 to each rotation")
     cli.add_argument("--page-focus", action="store_true",
-                     help="Focus inert page padding once before the first arm")
+                     help="Verify keyboard focus on the fixture page before the first arm")
     cli.add_argument("--mode", choices=tuple(MODES), help="Run one complete mode in isolation")
     cli.add_argument("output", type=argparse.FileType("x"))
     args = cli.parse_args()

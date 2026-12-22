@@ -1,9 +1,28 @@
-import CoreGraphics
+import ApplicationServices
 import Foundation
 
 /// Raystep 2.0 experiment. One map per shared document. Learn reversible changes
 /// to the available controls, never text, coordinates or authority to act.
 public struct ControlMap {
+  /// Normal sessions and the non-learning comparison routes must not pay
+  /// for an extra Accessibility request per button.
+  @TaskLocal public static var readsDisclosures = true
+
+  /// A plain button can return false for AXExpanded even when the attribute
+  /// isn't supported. Only advertised disclosures can verify a state change.
+  public static func expansion(
+    of element: AXUIElement, role: String, read: (String) -> CFTypeRef?
+  ) -> Bool? {
+    guard role == "AXButton", readsDisclosures, let expanded = read("AXExpanded") as? Bool,
+      read("AXHasPopup") as? Bool != true
+    else { return nil }
+    var attributes: CFArray?
+    guard AXUIElementCopyAttributeNames(element, &attributes) == .success,
+      (attributes as NSArray?)?.contains("AXExpanded") == true
+    else { return nil }
+    return expanded
+  }
+
   public struct Item: Equatable {
     fileprivate let name: Int?
     fileprivate let role: Int

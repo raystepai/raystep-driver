@@ -6,12 +6,42 @@ import os
 from playwright.sync_api import sync_playwright
 
 from run import Fixture, process, receive, require, send
-from workflow import Session, choose, reset, teach
+from workflow import Session, choose, names, remember, reset, teach
+
+
+def check_shortcut():
+    # Use a deliberately different relationship from the fixture answer key.
+    routes = {}
+    remember(routes, {"Panel B", "Panel A"}, "Panel B", {"Panel B", "Panel A", "Group R"})
+    remember(routes, {"Panel B", "Panel A", "Group R"}, "Group R",
+             {"Panel B", "Panel A", "Group R", "Colour"})
+    require(routes == {"Group R": ("Panel B",), "Colour": ("Panel B", "Group R")},
+            "Shortcut used hidden knowledge")
+    view = dict(controls=[dict(label="AXCheckBox " + x, checked=False)
+                          for x in ("Panel A", "Panel B")])
+    item, hinted = choose(view, "Colour", "shortcut", routes["Colour"])
+    require(hinted and item["label"].endswith("Panel B"), "Shortcut followed the fixture order")
+    item, hinted = choose(view, "Length", "shortcut", ())
+    require(not hinted and item["label"].endswith("Panel A"), "Cold shortcut skipped search")
+    view["controls"].append(dict(view["controls"][-1]))
+    require(choose(view, "Colour", "shortcut", routes["Colour"]) == (None, False),
+            "Shortcut guessed between identically named panels")
 
 
 def check(session):
     fixture = session.fixture
     field = "Colour"
+
+    if fixture.disclosure:
+        fixture.page.evaluate("""() => {
+            const button = document.createElement("button");
+            button.textContent = "Save copy";
+            document.querySelector("main").append(button);
+        }""")
+        fixture.page.wait_for_timeout(200)
+        controls = {c["label"]: c for c in session.observe()["controls"]}
+        require(controls["AXButton Panel A"].get("expanded") is False, "Missed collapsed panel")
+        require("expanded" not in controls["AXButton Save copy"], "Save was mistaken for a panel")
 
     def expect(name=None):
         view = session.observe(field)
@@ -69,6 +99,37 @@ def check_unexpected_shift(session, variant):
     print(variant, "stopped", flush=True)
 
 
+def check_unrelated_field(session):
+    # A second field finishes loading during the press. It stays visible
+    # when the group closes, so the group cannot explain its presence.
+    fixture = session.fixture
+    reset(fixture, 0, "Panel A")
+    fixture.page.evaluate("""() => document.addEventListener("change", () => {
+        const input = document.createElement("input");
+        input.setAttribute("aria-label", "Weight");
+        document.querySelector("main").append(input);
+    }, {once: true})""")
+    routes = {}
+    view = session.observe("Weight")
+    for opening in (True, False):
+        [group] = [c for c in view["controls"] if c["label"] == "AXCheckBox Group K"]
+        require(group["checked"] != opening, "Wrong initial group state")
+        require(session.act(view, group) == "verified", "Group toggle failed")
+        after = session.observe("Weight")
+        require("Weight" in names(after), "Independent field must survive the close")
+        if opening:
+            require("Weight" not in names(view), "Independent field appeared too early")
+            remember(routes, names(view), "Group K", names(after))
+        view = after
+    reset(fixture, 0, "Panel A")
+    view = session.observe("Weight")
+    require("Weight" not in names(view) and "reveal" not in view, "Learned an unrelated change")
+    require(not fixture.page.evaluate("changes"), "A hint must never send input")
+    item, hinted = choose(view, "Weight", "shortcut", routes.get("Weight"))
+    print("Unrelated field, two-way learner withheld hint, shortcut suggested",
+          item["label"] if hinted else "nothing", flush=True)
+
+
 def check_document(session):
     fixture = session.fixture
     teach(session, "Panel A", "Group K")
@@ -98,6 +159,7 @@ if __name__ == "__main__":
     )
     parser.add_argument("--webkit", action="store_true", help="Repeat on Playwright WebKit")
     args = parser.parse_args()
+    check_shortcut()
     with sync_playwright() as pw:
         for disclosure in (False, True):
             browser = (
@@ -124,6 +186,8 @@ if __name__ == "__main__":
                     with process([os.environ["RAYSTEP_2_DRIVER"], "session-2"]) as child:
                         check_document(Session(child, fixture, True))
                 else:
+                    with process([os.environ["RAYSTEP_2_DRIVER"], "session-2"]) as child:
+                        check_unrelated_field(Session(child, fixture, True))
                     for variant in ("shift-rename", "shift-replace"):
                         with process([os.environ["RAYSTEP_2_DRIVER"], "session-2"]) as child:
                             check_unexpected_shift(Session(child, fixture, True), variant)

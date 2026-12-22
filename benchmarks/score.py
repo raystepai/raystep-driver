@@ -145,10 +145,11 @@ WORKFLOW_ARMS = ("search", "script", "learn")
 
 
 def workflows(rows):
+    arms = WORKFLOW_ARMS + (("shortcut",) if any(r["arm"] == "shortcut" for r in rows) else ())
     blocks = {int(row["block"]) for row in rows}
     expected = {
         (block, arm, "test", case)
-        for block in blocks for arm in WORKFLOW_ARMS for case in range(1, 9)
+        for block in blocks for arm in arms for case in range(1, 9)
     } | {(block, "learn", "train", case) for block in blocks for case in range(1, 7)}
     observed = {
         (int(r["block"]), r["arm"], r["phase"], int(r["case"])) for r in rows
@@ -162,18 +163,29 @@ def workflows(rows):
         target = r["target"], r.get("action")
         if not r["target"] or targets.setdefault(key, target) != target:
             raise ValueError("Mismatched workflow targets")
-        if not 0 <= int(r["hints"]) <= int(r["actions"]) or (r["arm"] != "learn" and int(r["hints"])):
+        # The pilot predates the action column.
+        if "action" in r:
+            action = "toggle" if key[0] == "train" else "focus" if key[1] <= 4 else "edit"
+            if r["action"] != action:
+                raise ValueError("Unexpected workflow action")
+        if not 0 <= int(r["hints"]) <= int(r["actions"]) or (
+            r["arm"] not in ("learn", "shortcut") and int(r["hints"])
+        ):
             raise ValueError("Invalid number of workflow hints")
         if any(r[k] not in ("0", "1") for k in checks) or int(r["ms"]) < 0:
             raise ValueError("Invalid workflow reading")
         if r["phase"] == "train" and (int(r["actions"]) != 2 or any(r[k] != "1" for k in checks)):
             raise ValueError("Incomplete demonstration")
+    if "action" in rows[0]:
+        fields = [targets["test", case][0] for case in range(1, 9)]
+        if len(set(fields[:4])) != 4 or fields[:4] != fields[4:]:
+            raise ValueError("Each focus task must repeat as an edit of the same field")
     test = [r for r in rows if r["phase"] == "test"]
     matched = compare([
         dict(task=(int(r["block"]), int(r["case"])), driver=r["arm"], ms=int(r["ms"]),
              passed=all(r[key] == "1" for key in checks))
         for r in test
-    ], WORKFLOW_ARMS)
+    ], arms)
     results = {}
     for arm, (passed, total, paired, ms) in matched.items():
         trials = [r for r in test if r["arm"] == arm]

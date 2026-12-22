@@ -76,6 +76,13 @@ import RaystepExperience
     if step.op == .scroll, mode == .background, Browsers.chromium.contains(t.bundle) {
       t.refreshAccessibility(at: step.location(in: frame.bounds))
     }
+    // A stale hit test can return the entire page until the next frame.
+    // Ask early, then let the normal recheck and dispatch resolve the point.
+    if learning != nil, mode == .background, step.plainClick,
+      control?.editable == true, control?.webField == true
+    {
+      t.refreshAccessibility(at: step.location(in: frame.bounds))
+    }
     var fresh = try await recheck(step, planned: frame, in: t, reviewed: review)
     var scroll = step.op == .scroll ? ScrollProbe(step, in: fresh, covered: coveredScroll) : nil
     // A covered browser can return the whole document while updating its

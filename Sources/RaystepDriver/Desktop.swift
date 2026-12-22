@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import RaystepExperience
 import ScreenCaptureKit
 
 @_spi(Raystep) public enum CaptureIssue: LocalizedError {
@@ -2042,7 +2043,7 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
     var result: CFArray?
     let read: (String) -> CFTypeRef?
     let keys = option ? Self.optionKeys
-      : role == "AXButton" ? Self.buttonKeys
+      : role == "AXButton" && ControlMap.readsDisclosures ? Self.buttonKeys
       : button ? (role == "AXLink" ? Self.linkKeys : Self.commonKeys) : Self.textKeys
     if AXUIElementCopyMultipleAttributeValues(
       element, keys as CFArray, [], &result) == .success,
@@ -2068,8 +2069,7 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
       .joined(separator: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
     label = role + " " + clean.prefix(100)
     editable = ControlLabel.field(role)
-    expanded = role == "AXButton" && read("AXHasPopup") as? Bool != true
-      ? read("AXExpanded") as? Bool : nil
+    expanded = ControlMap.expansion(of: element, role: role, read: read)
     focused = editable && read("AXFocused") as? Bool == true
     valueHash = editable ? (read("AXValue") as? String)?.hashValue : nil
     if role == "AXLink", let url = read("AXURL") as? URL, url.scheme == "https", url.host != nil {
