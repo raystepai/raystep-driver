@@ -3,6 +3,9 @@ import AppKit
 /// A menu acts on an app's key window, even when a different document was shared.
 /// Bind the exact path and item to that window on both sides of the approval.
 @_spi(Raystep) public struct AppMenu: Equatable {
+  /// A natural-language menu may belong to the page instead. Only report
+  /// this after reading the menu bar for the right, active window.
+  public static let absent = Issue("That menu is not in the app’s menu bar.")
   public let application: String
   let window: AXUIElement
   let item: AXUIElement
@@ -38,14 +41,18 @@ import AppKit
         try Task.checkCancellation()
         guard ContinuousClock.now < deadline else { throw unavailable }
         AXUIElementSetMessagingTimeout(child, 0.15)
-        guard let title = attribute(child, "AXTitle") as? String,
-          name.caseInsensitiveCompare(title) == .orderedSame,
-          attribute(child, "AXRole") as? String == (index == 0 ? "AXMenuBarItem" : "AXMenuItem"),
+        guard let title = attribute(child, "AXTitle") as? String else {
+          if index == 0 { throw unavailable }
+          continue
+        }
+        guard name.caseInsensitiveCompare(title) == .orderedSame else { continue }
+        guard attribute(child, "AXRole") as? String == (index == 0 ? "AXMenuBarItem" : "AXMenuItem"),
           attribute(child, "AXHidden") as? Bool != true
-        else { continue }
+        else { throw unavailable }
         guard match == nil else { throw Issue("Several menu items have that exact name.") }
         match = child
       }
+      if index == 0, match == nil, children.count > 1 { throw Self.absent }
       guard let match, attribute(match, "AXEnabled") as? Bool == true else { throw unavailable }
       let submenus = (attribute(match, "AXChildren") as? [AXUIElement] ?? []).filter {
         attribute($0, "AXRole") as? String == "AXMenu"

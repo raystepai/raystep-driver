@@ -73,6 +73,16 @@ struct Sharing {
 
 public struct DriverAction {
   let step: Step
+  private var requiredView: UUID?
+
+  // A direction inferred from observed state must not become a bare toggle
+  // against a newer view, even if the caller supplies the new identifier.
+  init(toggle element: Int, on view: UUID) throws {
+    step = try Step(op: .press, element: element).validate()
+    requiredView = view
+  }
+
+  func applies(to view: UUID) -> Bool { requiredView == nil || requiredView == view }
 
   /// Exactly one command. A numbered type replaces that field. Untargeted
   /// typing inserts at the current selection in the observed editor.

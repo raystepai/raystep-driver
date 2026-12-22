@@ -98,6 +98,10 @@ extension Step {
     if reviewReason != nil || RiskWords.risky(control + " " + (text ?? ""), drafting: drafting(in: control))
     { return true }
     guard [.press, .click, .double].contains(op) else { return false }
+    // A switch can change an ongoing payment or grant access in either direction.
+    if control.hasPrefix("AXCheckBox "), ControlLabel.normalized(control).contains(
+      #/\b(?:payments?|auto[ -]?(?:renew(?:al)?|pay)|sharing|two[ -]factor|2fa|authentication|permissions?|firewall|remote access)\b/#)
+    { return true }
     // Accessibility and visual recognition can both supply a label. Keep
     // them separate so a second label cannot hide the end of “Check out”.
     func checkout(_ label: String) -> Bool {

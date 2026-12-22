@@ -165,7 +165,8 @@ public struct Permissions: Encodable {
   }
 
   func act(_ action: DriverAction, on view: UUID) async -> ActionResult {
-    guard !observing, pending == nil, let plan = frame, state.begin(view) else {
+    guard !observing, pending == nil, let plan = frame, action.applies(to: view),
+      state.begin(view) else {
       let reason =
         state.uncertain
         ? "Check the previous input on the Mac before continuing."

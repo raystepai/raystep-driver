@@ -121,6 +121,8 @@ import AppKit
     #if DEBUG
       let checked = ContinuousClock.now
     #endif
+    let submission = fresh.submission(step, request: inputID)
+    if !review { try held.checkSubmission(submission) }
     try held.edits.check(step, in: fresh, newFill: newFill)
     // Return can also submit a form. Only continue typing early if the very
     // same editor reports a newline and the cursor advanced by one.
@@ -152,6 +154,8 @@ import AppKit
     if !held.active, inputPaused { throw ViewChanged() }
     if (step.navigationKey || scroll != nil) && !current(frame) { throw ViewChanged() }
     try update(.dispatching)
+    // A lost acknowledgement is not permission for a second submission.
+    if ![.focus, .move, .scroll].contains(step.op) { held.submitted = submission }
     var startedCanvas = false
     var checkingEntry = false
     defer {

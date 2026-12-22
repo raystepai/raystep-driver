@@ -727,3 +727,47 @@ extension Control {
     return updated
   }
 }
+
+// Compare the field and its contents, never page pixels. Search results
+// change the screen without changing the query the person just submitted.
+struct SearchSubmission: Equatable {
+  let field: AXUIElement
+  let value: Int
+  let request: String?
+}
+
+@_spi(Raystep) public extension Issue {
+  static let searchSubmitted = Issue(
+    "This search was already submitted. Inspect the results. Do not submit the same query again.")
+}
+
+@_spi(Raystep) extension Frame {
+  public var pairedSearchButton: Step? {
+    guard let field = controls.first(where: { $0.searchBox && $0.ref == keyboardFocus }) else { return nil }
+    return searchButton(for: field)
+  }
+  public func searchButton(for field: Control) -> Step? {
+    guard let area = field.searchArea else { return nil }
+    let buttons = controls.indices.filter { controls[$0].searchButton && controls[$0].searchArea == area }
+    guard buttons.count == 1, let index = buttons.first else { return nil }
+    return try? Step(op: .press, element: index + 1).validate()
+  }
+
+  func submission(_ step: Step, request: String?) -> SearchSubmission? {
+    let field: Control
+    if step == .returnKey {
+      guard let focused = controls.first(where: { $0.ref == keyboardFocus && $0.searchBox })
+      else { return nil }
+      field = focused
+    } else {
+      guard step.op == .press || step.plainClick, let button = actionTarget(step),
+        button.searchButton else { return nil }
+      let area = button.formArea
+      let fields = controls.filter { $0.searchBox && $0.formArea == area }
+      guard fields.count == 1, let only = fields.first else { return nil }
+      field = only
+    }
+    guard let value = field.valueHash, value != "".hashValue else { return nil }
+    return SearchSubmission(field: field.ref, value: value, request: request)
+  }
+}

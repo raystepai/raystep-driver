@@ -43,6 +43,27 @@ final class SessionTests: XCTestCase {
     XCTAssertEqual(try DriverAction("type Café 🌳").step.text, "Café 🌳")
   }
 
+  @MainActor func testOnlyAMissingApplicationIsANonMatch() throws {
+    let unknown = "Draft " + UUID().uuidString
+    XCTAssertNil(try Target.installedApplication(unknown))
+    XCTAssertThrowsError(try Target.application(unknown))
+    XCTAssertThrowsError(try Target.installedApplication("https://example.org"))
+    XCTAssertEqual(try Target.installedApplication("Finder")?.lastPathComponent, "Finder.app")
+  }
+
+  func testSearchSubmissionBelongsToOneFieldValueAndRequest() throws {
+    let held = HeldInput()
+    let field = AXUIElementCreateApplication(getpid())
+    let first = SearchSubmission(field: field, value: 42, request: "one")
+    held.submitted = first
+    XCTAssertThrowsError(try held.checkSubmission(first))
+    XCTAssertNoThrow(try held.checkSubmission(.init(field: field, value: 43, request: "one")))
+    XCTAssertNoThrow(try held.checkSubmission(.init(field: field, value: 42, request: "two")))
+    XCTAssertNoThrow(try held.checkSubmission(nil))
+    held.reset()
+    XCTAssertNoThrow(try held.checkSubmission(first))
+  }
+
   func testTypedTextIsLiteral() throws {
     let text = "  3  words, \"quoted\" 🌳  "
     let insert = try DriverAction("type " + text)

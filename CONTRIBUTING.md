@@ -4,6 +4,8 @@ Start with a reproducible task on disposable data. Tell us the macOS and applica
 
 Write the smallest failing test first. Prefer a fix based on a control's capabilities. Try the same interaction in a second app. Explain why any app-specific exception is necessary. Keep input checks and verification in the driver so Swift, the CLI and MCP agree.
 
+This repository owns macOS observation, control matching, input, verification and their tests. Make shared changes here first. Consumers should pin a tested release and keep product-specific decisions such as model selection in their own applications.
+
 Run these checks from the checkout.
 
 ```sh

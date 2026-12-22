@@ -111,7 +111,7 @@ The server offers three tools. **observe** requests a window and returns a singl
 Add the package and link its library product to your target.
 
 ```swift
-.package(url: "https://github.com/raystepai/raystep-driver.git", exact: "0.1.0")
+.package(url: "https://github.com/raystepai/raystep-driver.git", exact: "0.2.0")
 ```
 
 ```swift
@@ -135,6 +135,28 @@ func firstEdit() async throws {
 ```
 
 The [standalone Swift example](Examples/FirstEdit) includes the AppKit event loop. Build and run it with `swift run --package-path Examples/FirstEdit FirstEdit`.
+
+### Set a switch by its end state
+
+For a request like “Turn on captions”, the switch might already be on. Ask for a single change and read the new state after local approval.
+
+```swift
+@MainActor
+func enableCaptions(_ session: DriverSession) async throws {
+  guard let goal = ToggleRequest("Turn on captions") else { return }
+  let before = try await session.observe()
+  guard let action = try before.nextToggle(for: goal) else { return } // Already on
+  let result = await session.act(action, on: before.view)
+  guard result.status == .verified else {
+    print(result.reason)
+    return
+  }
+  let after = try await session.observe()
+  if try after.nextToggle(for: goal) != nil { print("Check the switch on the Mac.") }
+}
+```
+
+Each name needs one visible checkbox with a readable state. A missing or ambiguous target throws. The action belongs to the observation that produced it. For several named switches, check the whole request again after each verified change. Stop on an unconfirmed result.
 
 ## What stays local
 

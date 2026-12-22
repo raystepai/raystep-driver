@@ -1008,7 +1008,21 @@ import ScreenCaptureKit
   static let systemCryptexApps =
     URL(fileURLWithPath: "/System/Cryptexes/App/System/Applications", isDirectory: true)
     .resolvingSymlinksInPath().path
+  // An ambiguity or restriction still belongs to the launch path, where it
+  // can be reported. Only a definite miss should defer to another route.
+  public static func hasApplication(_ name: String) -> Bool {
+    (try? installedApplication(name) != nil) ?? true
+  }
   public static func application(_ name: String) throws -> URL {
+    if let url = try installedApplication(name) { return url }
+    throw Issue(
+      "No installed Mac app is named \(name). If it’s a website or web app, open its address in a browser tab instead."
+    )
+  }
+
+  /// A missing name may refer to something inside the selected window.
+  /// An ambiguous or blocked application must still stop the caller.
+  public static func installedApplication(_ name: String) throws -> URL? {
     guard case .app(let name) = try Destination(name) else { throw Issue("Choose an app name.") }
     func allowed(_ url: URL) -> Bool {
       guard url.pathExtension.lowercased() == "app", let id = Bundle(url: url)?.bundleIdentifier,
@@ -1065,10 +1079,7 @@ import ScreenCaptureKit
         aliases[url] = Destination.names(of: url)
       }
     }
-    if let url = try Destination.installed(name, among: aliases) { return url }
-    throw Issue(
-      "No installed Mac app is named \(name). If it’s a website or web app, open its address in a browser tab instead."
-    )
+    return try Destination.installed(name, among: aliases)
   }
   public static let webLink = URL(string: "https://example.org")!
   @MainActor public static var browserNames: [String: [String]] {
@@ -2838,6 +2849,11 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
 @_spi(Raystep) public final class HeldInput {
   public init() {}
   public var edits = FormEdits()
+  var submitted: SearchSubmission?
+
+  func checkSubmission(_ next: SearchSubmission?) throws {
+    if let next, next == submitted { throw Issue.searchSubmitted }
+  }
   /// Bind consecutive edits to the intended selection. A Return only
   /// establishes a new insertion point once the next view proves it.
   public enum TextAnchor {
@@ -2941,6 +2957,7 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
     revision &+= 1
     selection = nil
     edits = FormEdits()
+    submitted = nil
     if let mouse { liftMouse(at: mouse.anchor, cancelling: true) }
     while !keys.isEmpty { liftKey(at: keys.count - 1) }
   }
