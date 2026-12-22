@@ -415,6 +415,7 @@ import ScreenCaptureKit
     frame.dialog = panel?.rect.intersection(rect)
     if inspection.dialogs.count > 1 { frame.dialogOwner = panel?.ref }
     frame.document = inspection.document
+    frame.pageAddress = frame.document.flatMap { PageAddress(attribute($0, "AXURL") as? URL) }
     if let document = frame.document, let name = attribute(document, "AXTitle") as? String,
       !name.isEmpty
     { frame.documentTitle = name.hashValue }
@@ -631,11 +632,11 @@ import ScreenCaptureKit
       // A single editor can be a descendant of both its table row and its column.
       // Keep distinct controls even when they have identical labels and bounds.
       var seen = Set<AXUIElement>()
-      var queue = roots.filter { seen.insert($0.0).inserted }
+      var queue = roots.filter { seen.insert($0.0).inserted }.map { ($0.0, $0.1, WalkRegion.ordinary) }
       // A long list of results can fill the entire breadth-first queue
       // between a form and its fields. Give small interactive regions a
       // bounded head start, without taking slots away from the ordinary walk.
-      var priority = [(AXUIElement, Bool)]()
+      var priority = [(AXUIElement, Bool, WalkRegion)]()
       var openMenus = Set<AXUIElement>()
       var listChildren = Set<AXUIElement>()
       var next = 0
@@ -643,7 +644,7 @@ import ScreenCaptureKit
       while next < priority.count || i < queue.count, ContinuousClock.now < limit {
         try Task.checkCancellation()
         let inside = next < priority.count
-        let (element, available) = inside ? priority[next] : queue[i]
+        let (element, available, region) = inside ? priority[next] : queue[i]
         if inside { next += 1 } else { i += 1 }
         if background { AXUIElementSetMessagingTimeout(element, 0.025) }
         let node = try? ElementInfo(element, tree: true)
@@ -704,12 +705,14 @@ import ScreenCaptureKit
         }
         let prefer = inside || isDialog || openMenus.contains(element)
           || ["AXLandmarkSearch", "AXLandmarkForm"].contains(node.subrole)
+        let branch = region.entering(node.subrole, available: available && !background)
         for child in node.children {
           let early = prefer && priority.count < 64
-          if !early && queue.count >= 500 { break }
+          if !early && queue.count >= branch.limit { break }
           if available, node.role == "AXList" { listChildren.insert(child) }
           guard seen.insert(child).inserted else { continue }
-          if early { priority.append((child, available)) } else { queue.append((child, available)) }
+          let entry = (child, available, branch)
+          if early { priority.append(entry) } else { queue.append(entry) }
         }
       }
     }
@@ -2457,6 +2460,7 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
   public var dialogOwner: AXUIElement?
   public var document: AXUIElement?
   public var documentTitle: Int?
+  var pageAddress: PageAddress?
   public var grid: GridSelection?
   public var canvasCell: CanvasCell?
   public var ambiguousCanvas = false

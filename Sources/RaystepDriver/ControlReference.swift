@@ -140,6 +140,69 @@ import Vision
     !item.rect.isEmpty && unmasked(item.rect) && (dialog == nil || inActiveDialog(item))
   }
 
+  static func singleBox(at point: CGPoint, among boxes: [CGRect]) -> Int? {
+    let hits = boxes.indices.filter { boxes[$0].contains(point) }
+    guard hits.count == 1, let index = hits.first,
+      boxes[index].width >= 2, boxes[index].height >= 2 else { return nil }
+    return index
+  }
+
+  /// Keep page controls distinct from browser controls. Without a particular
+  /// location, offer one of each name before repeating an entire row of buttons.
+  static func pageOrder(
+    _ choices: [(String, CGRect)], in area: CGRect, near point: CGPoint?
+  ) -> [Int] {
+    let candidates = choices.indices.filter {
+      let box = choices[$0].1
+      return box.width >= 2 && box.height >= 2 && area.contains(box)
+    }
+    if let point {
+      guard point.x >= area.minX, point.x <= area.maxX,
+        point.y >= area.minY, point.y <= area.maxY else { return [] }
+      func distance(_ index: Int) -> CGFloat {
+        let box = choices[index].1
+        return hypot(box.midX - point.x, box.midY - point.y)
+      }
+      return candidates.sorted { distance($0) < distance($1) }
+    }
+    var seen = Set<String>()
+    let unique = candidates.filter { seen.insert(ControlLabel.normalized(choices[$0].0)).inserted }
+    let first = Set(unique)
+    return unique + candidates.filter { !first.contains($0) }
+  }
+
+  /// Read-only suggestions from the active document. A location changes the
+  /// order of the list, never which control an action resolves to.
+  @MainActor public func pageSuggestions(near point: CGPoint?, limit: Int) -> [Int] {
+    guard limit > 0, let page = DocumentReadback(self) else { return [] }
+    let order = Self.pageOrder(controls.map { ($0.label, $0.rect) }, in: page.area, near: point)
+    var result = [Int]()
+    let deadline = ContinuousClock.now + .milliseconds(60)
+    for index in order {
+      if result.count == limit || ContinuousClock.now >= deadline || Task.isCancelled { break }
+      let item = controls[index]
+      guard canReference(item), !item.fieldName.isEmpty, !CaptureScope.sensitiveLabel(item.label),
+        item.webArea == page.document, visibleLabel(item.ref, in: item.rect) != nil,
+        let current = Control(item.ref), current.same(as: item)
+      else { continue }
+      result.append(index)
+    }
+    return result
+  }
+
+  /// Read-only. A visual estimate may help name a control, never authorize a
+  /// click. Require the system hit and the shared control to agree, including
+  /// when the icon inside a button owns the accessibility hit.
+  @MainActor public func referenceIndex(at point: CGPoint) -> Int? {
+    guard let index = Self.singleBox(at: point, among: controls.map(\.rect)) else { return nil }
+    let item = controls[index]
+    guard canReference(item), !item.fieldName.isEmpty, !CaptureScope.sensitiveLabel(item.label),
+      visibleLabel(item.ref, in: CGRect(origin: point, size: .zero)) != nil,
+      let current = Control(item.ref), item.same(as: current)
+    else { return nil }
+    return index
+  }
+
   /// A permission panel may offer a switch with just the feature's name.
   /// Require the same review as for its explicit Allow or Block buttons.
   public func permissionSwitch(_ item: Control) -> Bool {
