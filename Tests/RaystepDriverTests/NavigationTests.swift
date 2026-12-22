@@ -47,6 +47,35 @@ final class NavigationTests: XCTestCase {
     XCTAssertEqual(WalkRegion.ordinary.entering("AXContentList", available: true), .ordinary)
   }
 
+  func testVisibleContainersCanReachTheirControlsWithoutASectionLandmark() {
+    let root = WalkRegion.ordinary
+    for role: String? in [nil, "AXDocumentArticle", "AXContentList", "AXLandmarkMain"] {
+      let card = root.entering(role, available: true, visible: true)
+      XCTAssertTrue(card.canAppend(count: 500, extra: 0))
+      XCTAssertEqual(card.entering(nil, available: true, visible: false), .ordinary)
+      XCTAssertEqual(root.entering(role, available: false, visible: true), .ordinary)
+      XCTAssertEqual(root.entering(role, available: true, visible: false), .ordinary)
+    }
+    XCTAssertEqual(WalkRegion.navigation.entering(nil, available: true, visible: true), .navigation)
+  }
+
+  func testBoundsChecksStartOnlyWhenTheChildrenWouldExceedTheOrdinaryLimit() {
+    XCTAssertFalse(WalkRegion.needsBounds(count: 100, extra: 0, children: 400))
+    XCTAssertTrue(WalkRegion.needsBounds(count: 100, extra: 0, children: 401))
+    XCTAssertFalse(WalkRegion.needsBounds(count: 596, extra: 96, children: 1))
+    XCTAssertFalse(WalkRegion.needsBounds(count: 564, extra: 0, children: 0))
+    XCTAssertTrue(WalkRegion.needsBounds(count: 595, extra: 95, children: 1))
+    for region in [WalkRegion.ordinary, .navigation] {
+      XCTAssertEqual(region.entering(nil, available: false, visible: unexpectedBoundsRead()), .ordinary)
+      XCTAssertEqual(region.entering("AXLandmarkBanner", available: true, visible: unexpectedBoundsRead()),
+        .navigation)
+    }
+    func unexpectedBoundsRead() -> Bool {
+      XCTFail("An unavailable or navigation branch does not need a bounds check.")
+      return true
+    }
+  }
+
   func testOnlyVisibleSectionBranchesGetExtraRoom() {
     let viewport = CGRect(x: 100, y: 200, width: 800, height: 650)
     let visible = CGRect(x: 120, y: 350, width: 470, height: 3000)
@@ -54,24 +83,24 @@ final class NavigationTests: XCTestCase {
     let root = WalkRegion.ordinary
     let role = "AXLandmarkRegion"
     let region = root.entering(role, available: true, visible: visible.intersection(viewport).hasTargetArea)
-    XCTAssertEqual(region, .section)
-    XCTAssertEqual(region.entering(nil, available: true, visible: true), .section)
+    XCTAssertEqual(region, .visible)
+    XCTAssertEqual(region.entering(nil, available: true, visible: true), .visible)
     XCTAssertEqual(region.entering(role, available: true, visible: clipped.intersection(viewport).hasTargetArea),
       .ordinary)
     XCTAssertEqual(region.entering(nil, available: true, visible: false), .ordinary)
     XCTAssertEqual(root.entering(role, available: false, visible: true), .ordinary)
-    XCTAssertEqual(root.entering("AXLandmarkMain", available: true, visible: true), .ordinary)
+    XCTAssertEqual(root.entering("AXLandmarkMain", available: true, visible: false), .ordinary)
     XCTAssertEqual(region.entering("AXLandmarkNavigation", available: true, visible: true), .navigation)
   }
 
   func testSectionAndNavigationDoNotSpendEachOthersSlots() {
-    XCTAssertTrue(WalkRegion.section.canAppend(count: 500, extra: 0))
+    XCTAssertTrue(WalkRegion.visible.canAppend(count: 500, extra: 0))
     XCTAssertFalse(WalkRegion.ordinary.canAppend(count: 500, extra: 0))
     XCTAssertTrue(WalkRegion.navigation.canAppend(count: 596, extra: 96))
-    XCTAssertFalse(WalkRegion.section.canAppend(count: 596, extra: 96))
-    XCTAssertTrue(WalkRegion.section.canAppend(count: 564, extra: 0))
+    XCTAssertFalse(WalkRegion.visible.canAppend(count: 596, extra: 96))
+    XCTAssertTrue(WalkRegion.visible.canAppend(count: 564, extra: 0))
     XCTAssertFalse(WalkRegion.navigation.canAppend(count: 564, extra: 0))
-    XCTAssertFalse(WalkRegion.section.canAppend(count: 660, extra: 96))
+    XCTAssertFalse(WalkRegion.visible.canAppend(count: 660, extra: 96))
   }
 
   func testAClippedLinkIsNotAnInputTarget() {

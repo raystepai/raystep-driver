@@ -721,8 +721,10 @@ import ScreenCaptureKit
         }
         let prefer = inside || isDialog || openMenus.contains(element)
           || ["AXLandmarkSearch", "AXLandmarkForm"].contains(node.subrole)
-        let branch = region.entering(node.subrole, available: available && !background,
-          visible: viewport?.isEmpty == false && !node.children.isEmpty && node.role != "AXLink"
+        let branch = region.entering(
+          node.subrole, available: available && !background,
+          visible: viewport?.isEmpty == false && node.role != "AXLink"
+            && WalkRegion.needsBounds(count: queue.count, extra: extra, children: node.children.count)
             && bounds(element)?.intersection(viewport ?? .null).hasTargetArea == true)
         for child in node.children {
           let early = prefer && priority.count < 64

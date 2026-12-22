@@ -12,29 +12,36 @@ extension CGRect {
   }
 }
 
-/// Let an already discovered page landmark finish a short branch after
-/// the breadth-first walk fills up. Forms and dialogs keep their own queue.
+/// Let a visible container finish a short branch after the breadth-first
+/// walk fills up. Forms and dialogs keep their own queue.
 /// The time limit, redaction pass and final control count are unchanged.
 enum WalkRegion {
-  case ordinary, navigation, section
+  case ordinary, navigation, visible
+
+  private static let allowance = 96
 
   var limit: Int { self == .navigation ? 500 + 64 : 500 }
 
   func canAppend(count: Int, extra: Int) -> Bool {
-    count - extra < limit || (self == .section && extra < 96)
+    count - extra < limit || (self == .visible && extra < Self.allowance)
+  }
+
+  /// A bounds request crosses processes. Only make one if the children
+  /// could actually use some of the visible allowance.
+  static func needsBounds(count: Int, extra: Int, children: Int) -> Bool {
+    children > 0 && extra < allowance && count - extra + children > ordinary.limit
   }
 
   func entering(_ subrole: String?, available: Bool, visible: @autoclosure () -> Bool = false) -> Self {
     guard available else { return .ordinary }
-    if ["AXLandmarkNavigation", "AXLandmarkComplementary", "AXLandmarkBanner"].contains(subrole) {
+    if self == .navigation
+      || ["AXLandmarkNavigation", "AXLandmarkComplementary", "AXLandmarkBanner"].contains(subrole)
+    {
       return .navigation
     }
-    // A long section can extend far above and below the viewport. Do not
-    // spend its extra budget on children outside the visible portion.
-    if subrole == "AXLandmarkRegion" || self == .section {
-      return visible() ? .section : .ordinary
-    }
-    return self
+    // Test each parent independently. A long list can span the whole
+    // document while only its final row is on screen.
+    return visible() ? .visible : .ordinary
   }
 }
 
