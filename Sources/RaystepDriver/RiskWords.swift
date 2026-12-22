@@ -58,10 +58,12 @@ public enum RiskWords {
     "mot de passe", "ta bort", "satın al",
   ]
 
-  public static func risky(_ context: String) -> Bool {
+  /// "Buy" in a draft can describe the subject. Keep it on action labels
+  /// and for unverified destinations, along with all the other safeguards.
+  public static func risky(_ context: String, drafting: @autoclosure () -> Bool = false) -> Bool {
     let lowered = context.lowercased()
     let tokens = lowered.split(whereSeparator: { $0.isWhitespace || $0.isPunctuation })
-    return tokens.contains { words.contains(String($0)) }
+    return tokens.contains { words.contains(String($0)) && ($0 != "buy" || !drafting()) }
       || fragments.contains { lowered.contains($0) }
   }
 }
