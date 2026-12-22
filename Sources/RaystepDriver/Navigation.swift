@@ -1,19 +1,40 @@
 import AppKit
 
+extension CGRect {
+  /// Browsers can flatten offscreen links to one-point strips at the edge
+  /// of a scroll area. They still expose names, addresses and AXPress.
+  var hasTargetArea: Bool { !isNull && width >= 2 && height >= 2 }
+
+  /// A browser can report the full rectangle of a link below its window.
+  /// The display can contain that rectangle even when the page doesn't.
+  func targetableLink(in viewport: CGRect?) -> Bool {
+    hasTargetArea && (viewport?.contains(self) ?? true)
+  }
+}
+
 /// Let an already discovered page landmark finish a short branch after
 /// the breadth-first walk fills up. Forms and dialogs keep their own queue.
 /// The time limit, redaction pass and final control count are unchanged.
 enum WalkRegion {
-  case ordinary, navigation
+  case ordinary, navigation, section
 
   var limit: Int { self == .navigation ? 500 + 64 : 500 }
 
-  func entering(_ subrole: String?, available: Bool) -> Self {
+  func canAppend(count: Int, extra: Int) -> Bool {
+    count - extra < limit || (self == .section && extra < 96)
+  }
+
+  func entering(_ subrole: String?, available: Bool, visible: @autoclosure () -> Bool = false) -> Self {
     guard available else { return .ordinary }
-    switch subrole {
-    case "AXLandmarkNavigation", "AXLandmarkComplementary", "AXLandmarkBanner": return .navigation
-    default: return self
+    if ["AXLandmarkNavigation", "AXLandmarkComplementary", "AXLandmarkBanner"].contains(subrole) {
+      return .navigation
     }
+    // A long section can extend far above and below the viewport. Do not
+    // spend its extra budget on children outside the visible portion.
+    if subrole == "AXLandmarkRegion" || self == .section {
+      return visible() ? .section : .ordinary
+    }
+    return self
   }
 }
 
@@ -93,7 +114,7 @@ extension Control {
   @MainActor public func primaryNavigationLink(for item: Control) -> Control? {
     guard dialog == nil, item.linkHash != nil, !item.fieldName.isEmpty,
       item.label.count < "AXLink ".count + 100, !CaptureScope.sensitiveLabel(item.label),
-      let document, let page = attribute(document, "AXURL") as? URL,
+      let document, let page = attribute(document, "AXURL") as? URL, showsPage(page),
       let app = Target.frontApplication(in: self), Browsers.all.contains(app.bundleIdentifier ?? "")
     else { return nil }
     let matches = group(item)
@@ -106,7 +127,7 @@ extension Control {
     }
     guard let index = SectionLink.primary(links, on: page, preferred: preferred) else { return nil }
     let selected = matches[index]
-    guard selected.rect.width >= 2, selected.rect.height >= 2,
+    guard selected.rect.hasTargetArea,
       let current = Control(selected.ref), current.same(as: selected)
     else { return nil }
     return selected
@@ -131,21 +152,48 @@ struct PageAddress: Equatable {
 
   func sameOrigin(as url: URL) -> Bool { origin == Self(url)?.origin }
 
+  func changed(from old: Self?) -> Bool {
+    old != nil && old != self
+  }
+
+  func matches(link: Int?) -> Bool { address == link }
+
   func reached(_ destination: Int?, from old: Self?) -> Bool {
-    guard let old else { return false }
-    return old != self && address == destination
+    changed(from: old) && matches(link: destination)
   }
 }
 
 @_spi(Raystep) extension Frame {
+  /// The browser can recreate every control after a press. Keep an opaque
+  /// comparison tied to the tab and the captured address, never the old AX tree.
+  public struct PageIdentity: Equatable {
+    fileprivate let view: ViewIdentity
+    fileprivate let address: PageAddress
+
+    public func matches(link: Int?) -> Bool { address.matches(link: link) }
+  }
+
+  public var pageIdentity: PageIdentity? {
+    guard window != nil, document != nil, dialog == nil, let pageAddress else { return nil }
+    return PageIdentity(view: identity, address: pageAddress)
+  }
+
+  /// A history button may change the page without exposing a destination
+  /// of its own. This cannot establish that the desired page was reached.
+  public func changedPage(in next: Frame) -> Bool {
+    guard let before = pageIdentity, let after = next.pageIdentity, before.view == after.view
+    else { return false }
+    return after.address.changed(from: before.address)
+  }
+
   /// A navigation receipt only verifies reaching a link's address. It says
   /// nothing about completion of the task or about a page still loading.
   public func followedLink(_ step: Step, in next: Frame) -> Bool {
-    guard step.op == .press, dialog == nil, next.dialog == nil, window != nil,
-      identity == next.identity, document != nil, next.document != nil,
+    guard step.op == .press, let before = pageIdentity, let after = next.pageIdentity,
+      before.view == after.view,
       let item = control(step), canReference(item), item.linkMenuOpen == nil
     else { return false }
-    return next.pageAddress?.reached(item.linkHash, from: pageAddress) == true
+    return after.address.reached(item.linkHash, from: before.address)
   }
 
   public func showsPage(_ url: URL) -> Bool {

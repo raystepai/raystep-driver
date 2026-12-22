@@ -142,8 +142,7 @@ import Vision
 
   static func singleBox(at point: CGPoint, among boxes: [CGRect]) -> Int? {
     let hits = boxes.indices.filter { boxes[$0].contains(point) }
-    guard hits.count == 1, let index = hits.first,
-      boxes[index].width >= 2, boxes[index].height >= 2 else { return nil }
+    guard hits.count == 1, let index = hits.first, boxes[index].hasTargetArea else { return nil }
     return index
   }
 
@@ -154,7 +153,7 @@ import Vision
   ) -> [Int] {
     let candidates = choices.indices.filter {
       let box = choices[$0].1
-      return box.width >= 2 && box.height >= 2 && area.contains(box)
+      return box.hasTargetArea && area.contains(box)
     }
     if let point {
       guard point.x >= area.minX, point.x <= area.maxX,

@@ -632,11 +632,15 @@ import ScreenCaptureKit
       // A single editor can be a descendant of both its table row and its column.
       // Keep distinct controls even when they have identical labels and bounds.
       var seen = Set<AXUIElement>()
-      var queue = roots.filter { seen.insert($0.0).inserted }.map { ($0.0, $0.1, WalkRegion.ordinary) }
+      // Document clipping belongs to a branch, not the whole tree. A web
+      // view and native controls can be siblings, as can two web views.
+      typealias Entry = (AXUIElement, Bool, WalkRegion, CGRect?)
+      var queue: [Entry] = roots.filter { seen.insert($0.0).inserted }.map { ($0.0, $0.1, .ordinary, nil) }
       // A long list of results can fill the entire breadth-first queue
       // between a form and its fields. Give small interactive regions a
       // bounded head start, without taking slots away from the ordinary walk.
-      var priority = [(AXUIElement, Bool, WalkRegion)]()
+      var priority = [Entry]()
+      var extra = 0
       var openMenus = Set<AXUIElement>()
       var listChildren = Set<AXUIElement>()
       var next = 0
@@ -644,7 +648,7 @@ import ScreenCaptureKit
       while next < priority.count || i < queue.count, ContinuousClock.now < limit {
         try Task.checkCancellation()
         let inside = next < priority.count
-        let (element, available, region) = inside ? priority[next] : queue[i]
+        let (element, available, region, clip) = inside ? priority[next] : queue[i]
         if inside { next += 1 } else { i += 1 }
         if background { AXUIElementSetMessagingTimeout(element, 0.025) }
         let node = try? ElementInfo(element, tree: true)
@@ -668,7 +672,7 @@ import ScreenCaptureKit
             {
               keyboardField = item
             }
-          } else if rect.contains(item.rect) {
+          } else if rect.contains(item.rect), node.role != "AXLink" || item.rect.targetableLink(in: clip) {
             controls.append(item)
             // A menu can be a sibling of its trigger. Prioritise its children
             // only if the walk reaches it in this same window and dialog.
@@ -689,9 +693,21 @@ import ScreenCaptureKit
         }
         let isDialog = available
           && ["AXApplicationDialog", "AXApplicationAlertDialog"].contains(node.subrole)
-        if available, node.role == "AXWebArea", let area = bounds(element), area.intersects(rect) {
-          if documents.isEmpty { document = element }
-          documents.append(area)
+        var viewport = clip
+        if available, node.role == "AXWebArea" {
+          let area = bounds(element) ?? .null
+          var visible = (clip ?? rect).intersection(area)
+          if clip == nil, let window, let surface = bounds(window) {
+            visible = visible.intersection(surface)
+          }
+          if let parent = elementAttribute(element, "AXParent"),
+            attribute(parent, "AXRole") as? String == "AXScrollArea", let pane = bounds(parent)
+          { visible = visible.intersection(pane) }
+          viewport = visible
+          if area.intersects(rect) {
+            if documents.isEmpty { document = element }
+            documents.append(area)
+          }
         }
         if isDialog, let area = bounds(element), area.intersects(rect)
         {
@@ -705,13 +721,16 @@ import ScreenCaptureKit
         }
         let prefer = inside || isDialog || openMenus.contains(element)
           || ["AXLandmarkSearch", "AXLandmarkForm"].contains(node.subrole)
-        let branch = region.entering(node.subrole, available: available && !background)
+        let branch = region.entering(node.subrole, available: available && !background,
+          visible: viewport?.isEmpty == false && !node.children.isEmpty && node.role != "AXLink"
+            && bounds(element)?.intersection(viewport ?? .null).hasTargetArea == true)
         for child in node.children {
           let early = prefer && priority.count < 64
-          if !early && queue.count >= branch.limit { break }
+          if !early && !branch.canAppend(count: queue.count, extra: extra) { break }
           if available, node.role == "AXList" { listChildren.insert(child) }
           guard seen.insert(child).inserted else { continue }
-          let entry = (child, available, branch)
+          if !early, queue.count - extra >= branch.limit { extra += 1 }
+          let entry: Entry = (child, available, branch, viewport)
           if early { priority.append(entry) } else { queue.append(entry) }
         }
       }

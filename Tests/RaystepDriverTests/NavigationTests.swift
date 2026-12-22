@@ -47,6 +47,62 @@ final class NavigationTests: XCTestCase {
     XCTAssertEqual(WalkRegion.ordinary.entering("AXContentList", available: true), .ordinary)
   }
 
+  func testOnlyVisibleSectionBranchesGetExtraRoom() {
+    let viewport = CGRect(x: 100, y: 200, width: 800, height: 650)
+    let visible = CGRect(x: 120, y: 350, width: 470, height: 3000)
+    let clipped = CGRect(x: 120, y: 120, width: 470, height: 81)
+    let root = WalkRegion.ordinary
+    let role = "AXLandmarkRegion"
+    let region = root.entering(role, available: true, visible: visible.intersection(viewport).hasTargetArea)
+    XCTAssertEqual(region, .section)
+    XCTAssertEqual(region.entering(nil, available: true, visible: true), .section)
+    XCTAssertEqual(region.entering(role, available: true, visible: clipped.intersection(viewport).hasTargetArea),
+      .ordinary)
+    XCTAssertEqual(region.entering(nil, available: true, visible: false), .ordinary)
+    XCTAssertEqual(root.entering(role, available: false, visible: true), .ordinary)
+    XCTAssertEqual(root.entering("AXLandmarkMain", available: true, visible: true), .ordinary)
+    XCTAssertEqual(region.entering("AXLandmarkNavigation", available: true, visible: true), .navigation)
+  }
+
+  func testSectionAndNavigationDoNotSpendEachOthersSlots() {
+    XCTAssertTrue(WalkRegion.section.canAppend(count: 500, extra: 0))
+    XCTAssertFalse(WalkRegion.ordinary.canAppend(count: 500, extra: 0))
+    XCTAssertTrue(WalkRegion.navigation.canAppend(count: 596, extra: 96))
+    XCTAssertFalse(WalkRegion.section.canAppend(count: 596, extra: 96))
+    XCTAssertTrue(WalkRegion.section.canAppend(count: 564, extra: 0))
+    XCTAssertFalse(WalkRegion.navigation.canAppend(count: 564, extra: 0))
+    XCTAssertFalse(WalkRegion.section.canAppend(count: 660, extra: 96))
+  }
+
+  func testAClippedLinkIsNotAnInputTarget() {
+    for box in [CGRect.null, .zero, CGRect(x: 10, y: 30, width: 48, height: 1),
+      CGRect(x: 48, y: 91, width: 1, height: 32)]
+    {
+      XCTAssertFalse(box.hasTargetArea)
+    }
+    XCTAssertTrue(CGRect(x: 30, y: 22, width: 45, height: 17).hasTargetArea)
+  }
+
+  func testLinksInsideTheDisplayCanStillBeOutsideTheirDocument() {
+    let display = CGRect(x: 0, y: 0, width: 1600, height: 1100)
+    let window = CGRect(x: 180, y: 45, width: 1190, height: 900)
+    let pane = CGRect(x: 181, y: 127, width: 1180, height: 815)
+    let page = CGRect(x: 181, y: -2700, width: 1180, height: 8000)
+    let visible = display.intersection(window).intersection(pane).intersection(page)
+    let below = CGRect(x: 310, y: 971, width: 371, height: 21)
+    XCTAssertTrue(display.contains(below))
+    XCTAssertTrue(page.contains(below))
+    XCTAssertFalse(below.targetableLink(in: visible))
+    XCTAssertTrue(below.targetableLink(in: nil))
+    XCTAssertFalse(below.targetableLink(in: .null))
+    XCTAssertFalse(CGRect(x: 260, y: 118, width: 90, height: 22).targetableLink(in: visible))
+    XCTAssertFalse(CGRect(x: 260, y: 127, width: 90, height: 1).targetableLink(in: visible))
+    let item = CGRect(x: 260, y: 127, width: 90, height: 22)
+    XCTAssertTrue(item.targetableLink(in: visible))
+    XCTAssertFalse(item.targetableLink(in: visible.intersection(
+      CGRect(x: 480, y: 160, width: 200, height: 400))))
+  }
+
   func testOtherRoutesOriginsFragmentsAndActionsStayDistinct() {
     let main = link("/team/reports", menu: true)
     for other in [
