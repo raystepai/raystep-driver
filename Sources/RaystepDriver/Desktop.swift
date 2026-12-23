@@ -1235,6 +1235,24 @@ import ScreenCaptureKit
       try item.replaceValue(with: text)
       return
     }
+    // Some disclosures expose their state but offer no press action. Pick
+    // one delivery method up front. Never click after trying an AX action.
+    if step.hasOutcome, try !frame.needsChange(step) { throw ViewChanged() }
+    let disclosure: Control?
+    if step.intent == .expand || step.intent == .collapse,
+      let item = frame.control(step), item.label.hasPrefix("AXDisclosureTriangle ")
+    {
+      var actions: CFArray?
+      guard AXUIElementCopyActionNames(item.ref, &actions) == .success,
+        let names = actions as? [String] else { throw ViewChanged() }
+      disclosure = names.contains(kAXPressAction) ? nil : item
+    } else { disclosure = nil }
+    var step = step
+    if let disclosure {
+      guard mode == .drive, !held.active else { throw ViewChanged() }
+      let (x, y) = frame.center(disclosure)
+      step = Step(op: .click, x: x, y: y)
+    }
     if step.op == .press || step.op == .focus {
       guard let item = frame.control(step), !secure(item.ref) else { throw stale }
       // A link can keep the same label and position but change destination.
@@ -1725,6 +1743,13 @@ import ScreenCaptureKit
       guard mode == .drive, !held.active, selected.ownsSurface(startHit) else { throw ViewChanged() }
     }
     let under = frame.controls.filter { $0.rect.contains(start) }
+    if let disclosure {
+      guard under.count == 1, under.first?.ref == disclosure.ref,
+        startHit == disclosure.ref || (elementAttribute(startHit, "AXParent") == disclosure.ref
+          && attribute(startHit, "AXRole") as? String == "AXStaticText"),
+        Control(disclosure.ref)?.same(as: disclosure) == true
+      else { throw ViewChanged(check: "the disclosure is no longer under the point") }
+    }
     let moved = under.filter { bounds($0.ref) != $0.rect }
     #if DEBUG
       let guarded = Self.diagnosticOptions["RAYSTEP_NO_MOVE_GUARD"] == nil
@@ -2236,11 +2261,13 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
   public let linkHash: Int?
   public let linkMenuOpen: Bool?
   public let choice: Int?
+  let expansion: Bool?
   public let selection: CFTypeRef?
   public let selectedTab: Bool
   /// Roles whose press does the same thing wherever on the control the pointer would land.
   public static let pressRoles: Set<String> = [
     "AXButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXMenuItem", "AXPopUpButton",
+    "AXDisclosureTriangle",
   ]
   public static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox"]
   public init?(_ element: AXUIElement) {
@@ -2248,14 +2275,16 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
     self.init(element, checked: info)
   }
   private static let commonKeys = ["AXPosition", "AXSize", "AXEnabled"] + labelKeys
-  private static let optionKeys = commonKeys + ["AXValue"]
+  private static let optionKeys = commonKeys + ["AXValue", "AXSelected"]
+  private static let choiceKeys = commonKeys + ["AXValue"]
+  private static let buttonKeys = commonKeys + ["AXExpanded"]
   private static let linkKeys = commonKeys + ["AXURL", "AXHasPopup", "AXExpanded"]
   private static let textKeys = commonKeys + ["AXFocused", "AXValue", "AXSelectedTextRange"]
   // Both the tree walk and individual spot checks must confirm that the
   // field is safe before the batch can include its value.
   fileprivate init?(_ element: AXUIElement, checked info: ElementInfo) {
     guard !info.protected else { return nil }
-    let role = info.role
+    let role = info.role == "AXButton" && info.subrole == "AXSwitch" ? "AXCheckBox" : info.role
     // Some listboxes expose each option as static text, with its visible
     // name in AXValue. Ordinary text (including text inside an editor) is
     // never a control. Recheck the parent and action on dispatch too.
@@ -2272,8 +2301,14 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
     guard button || Self.textRoles.contains(role) else { return nil }
     var result: CFArray?
     let read: (String) -> CFTypeRef?
-    let keys = option ? Self.optionKeys
-      : button ? (role == "AXLink" ? Self.linkKeys : Self.commonKeys) : Self.textKeys
+    let keys: [String]
+    switch role {
+    case "AXStaticText": keys = Self.optionKeys
+    case "AXCheckBox", "AXRadioButton", "AXDisclosureTriangle": keys = Self.choiceKeys
+    case "AXButton": keys = Self.buttonKeys
+    case "AXLink": keys = Self.linkKeys
+    default: keys = button ? Self.commonKeys : Self.textKeys
+    }
     if AXUIElementCopyMultipleAttributeValues(
       element, keys as CFArray, [], &result) == .success,
       let values = result as? [AnyObject], values.count == keys.count
@@ -2310,8 +2345,16 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
     if focused, let range = read("AXSelectedTextRange"),
       CFGetTypeID(range) == AXValueGetTypeID(), AXValueGetType(range as! AXValue) == .cfRange
     { selection = range } else { selection = nil }
-    choice =
-      role == "AXRadioButton" || role == "AXCheckBox" ? attribute(element, "AXValue") as? Int : nil
+    if option {
+      choice = (read("AXSelected") as? Bool).map { $0 ? 1 : 0 }
+    } else {
+      choice = role == "AXRadioButton" || role == "AXCheckBox" ? read("AXValue") as? Int : nil
+    }
+    if role == "AXDisclosureTriangle" {
+      expansion = read("AXValue") as? Bool
+    } else {
+      expansion = role == "AXButton" ? read("AXExpanded") as? Bool : nil
+    }
     if role == "AXRadioButton", choice == 1,
       let parent = attribute(element, "AXParent"), CFGetTypeID(parent) == AXUIElementGetTypeID()
     {
@@ -2461,7 +2504,7 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
       && webField && other.writableValue
     return (label == other.label || distant || tab) && (rect == other.rect || wider) && CFEqual(ref, other.ref)
       && focused == other.focused && valueHash == other.valueHash && linkHash == other.linkHash
-      && choice == other.choice && linkMenuOpen == other.linkMenuOpen
+      && choice == other.choice && expansion == other.expansion && linkMenuOpen == other.linkMenuOpen
       && CFEqual(selection ?? kCFNull, other.selection ?? kCFNull)
   }
 }
@@ -2559,6 +2602,7 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
       signature.combine(item.focused)
       signature.combine(item.selectedTab)
       signature.combine(item.choice)
+      signature.combine(item.expansion)
       signature.combine(item.linkHash)
       signature.combine(item.linkMenuOpen)
       signature.combine(item.valueHash)

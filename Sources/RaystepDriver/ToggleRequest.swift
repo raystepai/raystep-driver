@@ -53,21 +53,29 @@ public struct ToggleRequest {
 }
 
 extension Observation {
-  fileprivate static let invalidSetting = Issue("Choose one named checkbox with a readable state.")
+  static let invalidSetting = Issue("Choose a unique control with a readable state for that action.")
 
   /// Bind a requested checkbox result to this observation. A nil action means
   /// the requested value was observed, not permission to toggle again.
   public func setting(_ element: Int, checked: Bool) throws -> DriverAction? {
+    try plan(Step(op: .press, element: element, checked: checked))
+  }
+
+  public func setting(_ element: Int, intent: ControlIntent) throws -> DriverAction? {
+    try plan(Step(op: .press, element: element, intent: intent))
+  }
+
+  private func plan(_ step: Step) throws -> DriverAction? {
     guard !needsReview else { throw Issue("Review the previous input before continuing.") }
-    guard let item = controls.first(where: { $0.id == element }),
-      item.label.hasPrefix("AXCheckBox "), let state = item.checked
-    else { throw Self.invalidSetting }
+    guard let item = controls.first(where: { $0.id == step.element }) else { throw Self.invalidSetting }
     let name = ControlLabel.normalized(item.label)
     guard name.contains(" "),
-      !controls.contains(where: { $0.id != element && ControlLabel.normalized($0.label) == name })
+      !controls.contains(where: { $0.id != item.id && ControlLabel.normalized($0.label) == name }),
+      let result = step.outcome(checked: item.label.hasPrefix("AXCheckBox ") ? item.checked : nil,
+                                selected: item.selected, expanded: item.expanded)
     else { throw Self.invalidSetting }
-    guard state != checked else { return nil }
-    return try DriverAction(toggle: element, checked: checked, on: view)
+    guard result.value != result.goal else { return nil }
+    return try DriverAction(step, on: view)
   }
 
   /// Plan one change against this observation. Verify the result and observe
@@ -138,20 +146,5 @@ extension Observation {
       original[i].fieldName + (goals[i].on ? " on" : " off")
     }
     return (changes.isEmpty ? "Settings already match. " : "Verified. ") + report.joined(separator: ", ")
-  }
-}
-
-@_spi(Raystep) extension Frame {
-  /// Resolve a proposed result against the live checkbox. Repeat this check on
-  /// the post-review frame before dispatch. A stale observation is never a no-op.
-  public func needsChange(_ step: Step) throws -> Bool {
-    guard let wanted = step.checked else { return true }
-    guard step.op == .press, let item = control(step), let state = item.checked,
-      !item.fieldName.isEmpty, group(item).count == 1
-    else { throw Observation.invalidSetting }
-    guard canReference(item),
-      let live = Control(item.ref), item.same(as: live)
-    else { throw ViewChanged() }
-    return state != wanted
   }
 }

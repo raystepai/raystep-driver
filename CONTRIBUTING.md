@@ -6,7 +6,7 @@ Write the smallest failing test first. Prefer a fix based on a control's capabil
 
 This repository owns macOS observation, control matching, input, verification and their tests. Make shared changes here first. Consumers should pin a tested release and keep product-specific decisions such as model selection in their own applications.
 
-Run these checks locally before you submit a pull request. GitHub Actions runs only when maintainers push a release tag such as `v0.4.0`.
+Run these checks locally before you submit a pull request. GitHub Actions runs only when maintainers push a release tag such as `v0.5.0`.
 
 ```sh
 python3 benchmarks/test_score.py

@@ -45,7 +45,7 @@ private func write(_ response: Object) {
         ["image": ["type": "boolean", "default": false] as Object]),
       tool(
         "act",
-        "Request one locally reviewed action on a fresh view. Coordinates run from 0 to 999. Examples: focus #1, type #1 Hello (replace), type Hello (insert), press #2, key cmd+a, menu View > Zoom In, click 500 500, double 500 500, right 500 500, move 500 500, drag 100 100 700 700, scroll 500 500 0 -240. Stop on any unverified result. Never retry uncertain input.",
+        "Request one locally reviewed action on a fresh view. Coordinates run from 0 to 999. Examples: select #1, expand #2, collapse #2, check #3, uncheck #3, focus #1, type #1 Hello (replace), type Hello (insert), press #2, key cmd+a, menu View > Zoom In, click 500 500, double 500 500, right 500 500, move 500 500, drag 100 100 700 700, scroll 500 500 0 -240. Stop on any unverified result. Never retry uncertain input.",
         [
           "view": ["type": "string", "format": "uuid"],
           "command": ["type": "string", "maxLength": 5000] as Object,
@@ -138,7 +138,7 @@ private func write(_ response: Object) {
         return reply([
           "protocolVersion": supported.contains(version) ? version : "2025-11-25",
           "capabilities": ["tools": Object()],
-          "serverInfo": ["name": "raystep-driver", "version": "0.4.0"],
+          "serverInfo": ["name": "raystep-driver", "version": "0.5.0"],
         ])
       case "ping": return reply([:])
       case "tools/list": return reply(["tools": Self.tools])

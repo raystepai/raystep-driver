@@ -1,5 +1,11 @@
 # Raystep Driver releases
 
+## 0.5.0 • 23 December 2026
+
+* Request a selected option, an expanded or collapsed section, or a checked or unchecked switch in Swift, the CLI and MCP. Explicit requests check the control before and after input. Literal presses remain literal.
+* Recognise native switches, radio segments, selectable list options and disclosures. Drive can click a disclosure with no press action after checking the foreground hit. Background stays within its existing input permissions.
+* Matching focus and numbered text replacement requests can finish without repeating input. Insertions and submissions are separate actions.
+
 ## 0.4.0 • 23 December 2026
 
 * Swift clients can request the final value of a named checkbox with `Observation.setting(_:checked:)`. An already satisfied request produces no action.

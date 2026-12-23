@@ -97,7 +97,7 @@ import AppKit
       guard t.browserCovered(in: fresh) else { throw ViewChanged() }
       scroll = ScrollProbe(step, in: fresh, covered: true)
     }
-    if step.checked != nil {
+    if step.hasOutcome {
       guard let before = control, let after = fresh.control(step), before.same(as: after),
         try fresh.needsChange(step)
       else { throw ViewChanged() }
@@ -225,6 +225,16 @@ import AppKit
       held.selection = .lineBreak(control, paragraph.hashValue)
     }
     try update(.dispatched(dispatched, fresh, scrolled: scroll != nil))
+    if step.op == .focus, let control, let after = try? await t.currentState().0,
+      fresh.identity == after.identity, fresh.document == after.document,
+      after.keyboardFocus == control.ref, current(fresh), inputID == commandID
+    {
+      try checkTaskAccess()
+      let report = "The selected control has keyboard focus."
+      try update(.verified(report))
+      observed(.view(after))
+      return report
+    }
     if let editor, let text = step.text {
       let (field, readback) = try await editor.readDraft(text, after: fresh, in: t)
       try checkTaskAccess()
@@ -318,7 +328,7 @@ import AppKit
       throw Issue.entryUnconfirmed
     }
     if step.plainClick || step.op == .press,
-      let box = fresh.actionTarget(step), let was = box.checked
+      let box = fresh.actionTarget(step), box.checked != nil || step.intent != nil
     {
       // A form can undo an optimistic change. A covered page can also
       // defer the change itself until a later timer tick.
@@ -330,12 +340,19 @@ import AppKit
       }
       let after = try await t.currentState().0
       try checkTaskAccess()
-      guard current(fresh), fresh.identity == after.identity,
-        let same = after.controls.first(where: { CFEqual(box.ref, $0.ref) }),
-        box.label == same.label, box.rect == same.rect, let checked = same.checked,
-        checked != was, step.checked == nil || checked == step.checked
-      else { throw Issue.checkboxUnconfirmed }
-      let report = checked ? "Checkbox is checked." : "Checkbox is unchecked."
+      var expected = step
+      if !step.hasOutcome, let was = box.checked { expected.checked = !was }
+      guard current(fresh), inputID == commandID, after.confirms(expected, on: box, after: fresh) else {
+        if expected.checked != nil { throw Issue.checkboxUnconfirmed }
+        throw Issue("Input sent. Could not confirm the requested state. Check it before continuing.")
+      }
+      let report: String
+      switch expected.intent {
+      case .select: report = "Option is selected."
+      case .expand: report = "Control is expanded."
+      case .collapse: report = "Control is collapsed."
+      case nil: report = expected.checked == true ? "Checkbox is checked." : "Checkbox is unchecked."
+      }
       observed(.view(after))
       try update(.verified(report))
       return report

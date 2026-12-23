@@ -244,7 +244,15 @@ public enum Command {
     guard !line.contains(where: \.isNewline), line.count <= 5000, size.width > 0, size.height > 0
     else { throw invalid }
     var words = line.split(separator: " ", maxSplits: 1).map(String.init)
-    guard let verb = words.first?.lowercased(), let op = Op(rawValue: verb) else { throw invalid }
+    guard let verb = words.first?.lowercased() else { throw invalid }
+    let intent = ControlIntent(rawValue: verb)
+    if intent != nil || verb == "check" || verb == "uncheck" {
+      guard words.count == 2, words[1].first == "#", let id = Int(words[1].dropFirst())
+      else { throw invalid }
+      return try Step(op: .press, element: id, checked: intent == nil ? verb == "check" : nil,
+                      intent: intent).validate()
+    }
+    guard let op = Op(rawValue: verb) else { throw invalid }
     let tail = words.count > 1 ? words[1] : ""
     var caption: String?
     words = []

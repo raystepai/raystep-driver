@@ -77,8 +77,8 @@ public struct DriverAction {
 
   // A direction inferred from observed state must not become a bare toggle
   // against a newer view, even if the caller supplies the new identifier.
-  init(toggle element: Int, checked: Bool, on view: UUID) throws {
-    step = try Step(op: .press, element: element, checked: checked).validate()
+  init(_ proposal: Step, on view: UUID) throws {
+    step = try proposal.validate()
     requiredView = view
   }
 
@@ -125,6 +125,8 @@ public struct Observation: Encodable {
     public let focused: Bool
     public let editable: Bool
     public let checked: Bool?
+    public internal(set) var selected: Bool?
+    public internal(set) var expanded: Bool?
     public let x: Int
     public let y: Int
   }

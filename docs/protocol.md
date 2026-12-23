@@ -12,7 +12,9 @@ Run `.build/release/raystep-driver session`. Enter the following lines one at a 
 {"tool":"stop"}
 ```
 
-The first observation opens the picker on the Mac. An observation contains a UUID in `view`, the chosen `mode`, `needsReview` and an array of `controls`. Each control has a one-based ID, its label, focus and editability flags, a center point and an optional checkbox value. IDs can change between observations. Set `"image":true` to include a base64 JPEG under `jpeg`. Screenshots are off in responses by default. The driver still uses masked images locally to check targets.
+The first observation opens the picker on the Mac. An observation contains a UUID in `view`, the chosen `mode`, `needsReview` and an array of `controls`. Each control has a one-based ID, its label, focus and editability flags, a center point and optional `checked`, `selected` and `expanded` values. Missing values mean unknown. IDs can change between observations. Set `"image":true` to include a base64 JPEG under `jpeg`. Screenshots are off in responses by default. The driver still uses masked images locally to check targets.
+
+An explicit selection or setting requires a named, unique control with readable state. Matching results, including exact numbered replacements and focus requests, can return `verified` without a new approval or input. Check the reason before counting an action. A disclosure with no press action can use a checked foreground click in Drive. This can move the pointer. A verified state says nothing about a later submission or navigation.
 
 A new observation invalidates the previous one. An accepted action request consumes its view even if the user denies it. Handle an `error` response or any outcome other than `verified` by stopping the sequence. After uncertain input the user can inspect the result and click **I checked the result**. Get a new view after that. Never replay the previous command automatically.
 
@@ -37,6 +39,9 @@ Use coordinates from 0 through 999 on each axis, relative to the top-left corner
 | `focus #3` | Request keyboard focus and check it. |
 | `type Friday notes` | Insert into the observed selection. |
 | `type #3 Friday notes` | Replace the whole value in control 3. |
+| `select #4` | Select a radio option, tab, segment or accessible list option. |
+| `expand #4`, `collapse #4` | Set a section with a readable disclosure state. |
+| `check #4`, `uncheck #4` | Set a checkbox or switch. |
 | `press #4` | Invoke an accessible control. A checkbox can report its new state. |
 | `key cmd+a` | Request a keyboard shortcut. |
 | `menu View > Zoom In` | Choose the exact enabled menu path in the selected document. |

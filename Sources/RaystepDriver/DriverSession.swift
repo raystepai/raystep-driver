@@ -155,7 +155,8 @@ public struct Permissions: Encodable {
       let (x, y) = captured.center(control)
       return Observation.Element(
         id: i + 1, label: control.label, focused: control.focused,
-        editable: control.editable, checked: control.checked, x: x, y: y)
+        editable: control.editable, checked: control.checked, selected: control.selected,
+        expanded: control.expanded, x: x, y: y)
     }
     if !state.uncertain && mode.canControl { frame = captured }
     return Observation(
@@ -198,6 +199,15 @@ public struct Permissions: Encodable {
       let menu = try step.menuPath.map { try AppMenu($0, frame: plan, mode: mode) }
       let replace = step.op == .type && step.element != nil
       let control = plan.actionTarget(step)
+      if try !plan.needsChange(step, replacing: replace) {
+        let fresh = try await target.currentState().0
+        try checkTaskAccess()
+        try checkDocument(fresh)
+        guard plan.identity == fresh.identity, let control, let same = fresh.control(step),
+          control.same(as: same), try !fresh.needsChange(step, replacing: replace)
+        else { throw ViewChanged() }
+        return ActionResult(status: .verified, reason: "Already matches. No input sent.")
+      }
       let asked = ContinuousClock.now
       guard
         await panel.review(step, target: target, mode: mode, control: control, replacing: replace)
@@ -230,12 +240,6 @@ public struct Permissions: Encodable {
             evidence = "Pixels changed along the drag path."
           }
         })
-      if step.op == .focus, let control, let after = try? await target.currentState().0,
-        after.identity == plan.identity, after.keyboardFocus == control.ref
-      {
-        status = .verified
-        evidence = "The selected control has keyboard focus."
-      }
       if status == .unconfirmed {
         evidence = "Input was dispatched. Check its effect in the window."
       }
