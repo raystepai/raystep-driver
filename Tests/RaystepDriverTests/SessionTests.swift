@@ -4,6 +4,27 @@ import XCTest
 @_spi(Raystep) @testable import RaystepDriver
 
 final class SessionTests: XCTestCase {
+  func testChangingFocusCanRecoverOnTheFinalReadButPrivateContentStops() async throws {
+    var reads = 0
+    let fresh = try await Target.readView {
+      reads += 1
+      if reads <= 2 { throw CaptureIssue.focusUnknown }
+      return reads
+    }
+    XCTAssertEqual(fresh, 3)
+
+    reads = 0
+    do {
+      try await Target.readView {
+        reads += 1
+        if reads == 1 { throw CaptureIssue.focusUnknown }
+        throw CaptureIssue.protectedInput
+      }
+      XCTFail("Accepted an unreadable view")
+    } catch CaptureIssue.protectedInput {}
+    XCTAssertEqual(reads, 2)
+  }
+
   func testOneShotObservationsAndStopDuringApproval() throws {
     var state = Sharing()
     let old = state.observe()

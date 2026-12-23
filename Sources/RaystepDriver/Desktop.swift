@@ -531,15 +531,22 @@ import ScreenCaptureKit
     }
   }
   static func readView<T>(_ read: () async throws -> T) async throws -> T {
+    // A document can replace an AX element twice as the editor settles.
+    // Discard each incomplete read. Only observation gets a second retry,
+    // within the same 180 ms sleep budget. Never retry protected input.
+    try Task.checkCancellation()
     do {
-      try Task.checkCancellation()
       return try await read()
-    } catch CaptureIssue.focusUnknown, CaptureIssue.missingView {
-      // App switches and newly created tabs can briefly lack an AX focus or
-      // screen entry. Discard those pixels and check the same target afresh.
+    } catch CaptureIssue.focusUnknown {
+      try await Task.sleep(for: .milliseconds(60))
+      do { return try await read() }
+      catch CaptureIssue.focusUnknown, CaptureIssue.missingView {
+        try await Task.sleep(for: .milliseconds(120))
+      }
+    } catch CaptureIssue.missingView {
       try await Task.sleep(for: .milliseconds(180))
-      return try await read()
     }
+    return try await read()
   }
   func snapshot(_ source: (SCContentFilter, Selection, SCStreamConfiguration)) async throws -> Frame {
     let (filter, selection, c) = source
