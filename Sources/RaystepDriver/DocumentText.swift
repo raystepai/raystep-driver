@@ -47,9 +47,11 @@ public struct DocumentText {
   }
 
   private let rows: [[Line]]
+  private let pageWidth: CGFloat
 
   public init(_ lines: [Line], image: CGRect, page: CGRect, masks: [CGRect]) {
     let content = image.intersection(page)
+    pageWidth = content.isEmpty ? 0 : content.width / image.width
     let visible = lines.filter { line in
       let rect = line.bounds(in: image)
       return !rect.isEmpty && content.contains(rect) && !masks.contains(where: rect.intersects)
@@ -76,6 +78,31 @@ public struct DocumentText {
 
   public var excerpt: String {
     String(rows.map(Self.format).joined(separator: "\n").prefix(Self.limit))
+  }
+
+  /// A toolbar or sidebar can fill the opening excerpt. Look for the
+  /// first pair of wide, closely spaced lines sharing a left margin.
+  /// Keep this separate from reading order and never rank links by it.
+  @_spi(Raystep) public var additionalPassage: String {
+    guard pageWidth > 0 else { return "" }
+    // A small label in the margin can fall between the two baselines.
+    let lines = rows.compactMap { row in row.max { $0.box.width < $1.box.width } }
+      .filter { $0.box.width >= pageWidth / 6 }
+    for (first, next) in zip(lines, lines.dropFirst()) {
+      let a = first.box, b = next.box
+      let spacing = a.midY - b.midY
+      guard a.width >= pageWidth / 3, b.width >= a.width * 0.55,
+        abs(a.minX - b.minX) <= a.width * 0.03,
+        spacing >= min(a.height, b.height) * 0.7,
+        spacing <= min(a.height, b.height) * 1.75
+      else { continue }
+      let passage = first.text + "\n" + next.text
+      guard passage.count <= Self.limit else { return "" }
+      let start = excerpt
+      if start.contains(first.text) && start.contains(next.text) { return "" }
+      return passage
+    }
+    return ""
   }
 
   /// Read the lower edge without turning a partial number into a different

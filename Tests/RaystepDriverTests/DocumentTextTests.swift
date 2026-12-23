@@ -1,6 +1,6 @@
 import XCTest
 
-@testable import RaystepDriver
+@_spi(Raystep) @testable import RaystepDriver
 
 final class DocumentTextTests: XCTestCase {
   private typealias Line = DocumentText.Line
@@ -8,6 +8,40 @@ final class DocumentTextTests: XCTestCase {
   private let page = CGRect(x: 300, y: 140, width: 720, height: 380)
   private func line(_ text: String, _ x: CGFloat, _ y: CGFloat) -> Line {
     Line(text, box: CGRect(x: x, y: y, width: 0.10, height: 0.03))
+  }
+
+  func testPassageAfterNavigationUsesJustTheTwoAlignedLines() {
+    let header = line(String(repeating: "Item ", count: 100), 0.24, 0.72)
+    let first = Line("Bring the original ticket to the entrance.",
+      box: CGRect(x: 0.4, y: 0.6, width: 0.45, height: 0.03))
+    let second = Line("Doors open at seven.",
+      box: CGRect(x: 0.405, y: 0.56, width: 0.32, height: 0.03))
+    let aside = line("Related events", 0.23, 0.6)
+    let margin = line("More", 0.23, 0.58)
+    let rows = [second, aside, first, margin]
+    let text = DocumentText([header] + rows, image: image, page: page, masks: [])
+    XCTAssertEqual(text.excerpt, String(header.text.prefix(480)))
+    XCTAssertEqual(text.additionalPassage, first.text + "\n" + second.text)
+    XCTAssertEqual(DocumentText(rows, image: image, page: page, masks: []).additionalPassage, "")
+    let mask = CGRect(x: 570, y: 258, width: 20, height: 8)
+    XCTAssertEqual(DocumentText([header] + rows, image: image, page: page, masks: [mask]).additionalPassage, "")
+    XCTAssertEqual(DocumentText(rows, image: image, page: .zero, masks: []).additionalPassage, "")
+  }
+
+  func testPassageDeclinesSeparatedColumnsListRowsAndClippedNumbers() {
+    let header = line(String(repeating: "Item ", count: 100), 0.24, 0.72)
+    let first = Line("Admission and insurance",
+      box: CGRect(x: 0.30, y: 0.60, width: 0.41, height: 0.03))
+    for other in [
+      Line("Price", box: CGRect(x: 0.41, y: 0.56, width: 0.3, height: 0.03)),
+      Line("Total", box: CGRect(x: 0.3, y: 0.49, width: 0.3, height: 0.03)),
+      Line("Password", box: CGRect(x: 0.3, y: 0.56, width: 0.3, height: 0.03)),
+      Line(String(repeating: "b", count: 460) + " 199.00",
+        box: CGRect(x: 0.3, y: 0.56, width: 0.3, height: 0.03)),
+    ] {
+      let text = DocumentText([header, first, other], image: image, page: page, masks: [])
+      XCTAssertEqual(text.additionalPassage, "")
+    }
   }
 
   func testOnlyReadTheActivePageInsideTheSharedImage() {
