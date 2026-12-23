@@ -202,6 +202,25 @@ import Vision
     return result
   }
 
+  /// A partial reading of control names on a dense page. A row of links
+  /// can fill a short suggestion list by itself. Group verified names by
+  /// position before limiting the excerpt. No action references or values.
+  @MainActor public func pageLabelExcerpt(edge: CGRectEdge) -> String {
+    guard edge == .minYEdge || edge == .maxYEdge,
+      pixelSource != .absent, !jpeg.isEmpty, grid == nil, editingAddress == nil,
+      let page = DocumentReadback(self),
+      let url = attribute(page.document, "AXURL") as? URL, showsPage(url)
+    else { return "" }
+    let indices = pageSuggestions(near: nil, limit: 20, edge: edge)
+    guard !indices.isEmpty, !Task.isCancelled, DocumentReadback(self) == page else { return "" }
+    let labels = indices.compactMap { index -> (String, CGRect)? in
+      let item = controls[index]
+      return item.editable ? nil : (item.label, item.rect)
+    }
+    return DocumentText.labelExcerpt(labels, edge: edge, image: bounds, page: page.area,
+      masks: masks.map { $0.insetBy(dx: -maskMargin, dy: -maskMargin) })
+  }
+
   /// Read-only. A visual estimate may help name a control, never authorize a
   /// click. Require the system hit and the shared control to agree, including
   /// when the icon inside a button owns the accessibility hit.

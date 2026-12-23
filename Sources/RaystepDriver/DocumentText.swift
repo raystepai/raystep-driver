@@ -80,26 +80,50 @@ public struct DocumentText {
 
   /// Read the lower edge without turning a partial number into a different
   /// price or identifier. Keep complete rows in their original order.
-  public var trailingExcerpt: String { Self.trailing(rows) }
+  public var trailingExcerpt: String { Self.complete(rows, fromEnd: true) }
+
+  /// Read only the names of verified controls. Keep the rows in screen
+  /// order, even when they were found by starting at the bottom. Do not
+  /// turn these labels into pixels for verifying edits or choosing clicks.
+  static func labelExcerpt(
+    _ labels: [(String, CGRect)], edge: CGRectEdge, image: CGRect, page: CGRect, masks: [CGRect]
+  ) -> String {
+    guard !image.isEmpty, edge == .minYEdge || edge == .maxYEdge else { return "" }
+    let lines = labels.compactMap { name, box -> Line? in
+      guard box.hasTargetArea, image.contains(box), page.contains(box),
+        !masks.contains(where: box.intersects), !CaptureScope.sensitiveLabel(name),
+        let space = name.firstIndex(of: " "), Control.pressRoles.contains(String(name[..<space])),
+        name.index(after: space) < name.endIndex else { return nil }
+      let rect = CGRect(
+        x: (box.minX - image.minX) / image.width, y: (image.maxY - box.maxY) / image.height,
+        width: box.width / image.width, height: box.height / image.height)
+      return Line(String(reflecting: name), box: rect)
+    }
+    let text = Self(lines, image: image, page: page, masks: masks)
+    return complete(text.rows, fromEnd: edge == .maxYEdge)
+  }
 
   /// A reading aid for changing pages. Only include rows with newly seen
   /// text. A missing reading or a change in recognition is never proof of
   /// an action. The caller must check that both views show the same page.
   public func changes(since previous: Self) -> String {
     let known = Set(previous.rows.joined().map(\.text))
-    return Self.trailing(rows.filter { row in row.contains { !known.contains($0.text) } })
+    let changed = rows.filter { row in row.contains { !known.contains($0.text) } }
+    return Self.complete(changed, fromEnd: true)
   }
 
-  private static func trailing(_ rows: [[Line]]) -> String {
+  private static func complete(_ rows: [[Line]], fromEnd: Bool) -> String {
     var result = [String]()
     var remaining = limit
-    for row in rows.reversed() {
+    for offset in rows.indices {
+      let row = rows[fromEnd ? rows.count - 1 - offset : offset]
       let text = format(row)
       guard text.count <= remaining else { break }
       result.append(text)
       remaining -= text.count + 1
     }
-    return result.reversed().joined(separator: "\n")
+    if fromEnd { result.reverse() }
+    return result.joined(separator: "\n")
   }
 
   public struct Cell {

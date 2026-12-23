@@ -42,6 +42,47 @@ final class DocumentTextTests: XCTestCase {
     XCTAssertFalse(clipped.trailingExcerpt.contains("99.00"))
   }
 
+  func testLabelExcerptGroupsVerifiedNamesInScreenOrder() {
+    let row = CGRect(x: 321, y: 222, width: 117, height: 17)
+    let items = [
+      ("AXLink Second", row.offsetBy(dx: 0, dy: 24)),
+      ("AXButton Details", row.offsetBy(dx: 170, dy: -2)),
+      ("AXLink First", row),
+      ("AXLink Cropped", row.offsetBy(dx: -30, dy: 60)),
+      ("AXLink Thin", CGRect(x: 325, y: 141, width: 200, height: 1)),
+      ("AXTextField Draft", row.offsetBy(dx: 0, dy: 84)),
+      ("AXLink Access token", row.offsetBy(dx: 0, dy: 120)),
+      ("AXButton ", row.offsetBy(dx: 0, dy: 150)),
+    ]
+    func text(_ edge: CGRectEdge, _ masks: [CGRect] = []) -> String {
+      DocumentText.labelExcerpt(items, edge: edge, image: image, page: page, masks: masks)
+    }
+    let ordered = "\"AXLink First\" | \"AXButton Details\"\n\"AXLink Second\""
+    XCTAssertEqual(text(.minYEdge), ordered)
+    XCTAssertEqual(text(.maxYEdge), ordered)
+    XCTAssertEqual(text(.minYEdge, [row]), "\"AXButton Details\"\n\"AXLink Second\"")
+    XCTAssertEqual(text(.maxYEdge, [page]), "")
+    XCTAssertEqual(text(.minXEdge), "")
+    XCTAssertEqual(DocumentText.labelExcerpt(
+      items, edge: .minYEdge, image: .zero, page: page, masks: []), "")
+  }
+
+  func testDenseControlLabelsStopBetweenRowsAtEitherEdge() {
+    let rows = (0..<10).map { i in
+      ("AXLink \(i) " + String(repeating: "a", count: 70),
+        CGRect(x: 310, y: 150 + i * 24, width: 640, height: 17))
+    }
+    func text(_ edge: CGRectEdge) -> [String] {
+      let value = DocumentText.labelExcerpt(
+        rows.reversed(), edge: edge, image: image, page: page, masks: [])
+      XCTAssertLessThanOrEqual(value.count, 480)
+      return value.components(separatedBy: "\n")
+    }
+    let expected = rows.map { String(reflecting: $0.0) }
+    XCTAssertEqual(text(.minYEdge), Array(expected.prefix(5)))
+    XCTAssertEqual(text(.maxYEdge), Array(expected.suffix(5)))
+  }
+
   func testChangedExcerptOnlyShowsCurrentVisibleTextWithItsRowContext() {
     let banner = line(String(repeating: "a", count: 512), 0.31, 0.68)
     func reading(_ message: String, _ y: CGFloat = 0.36, masks: [CGRect] = []) -> DocumentText {
