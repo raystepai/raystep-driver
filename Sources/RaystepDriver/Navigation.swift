@@ -56,13 +56,57 @@ struct SectionLink {
   let destination: URL
   let navigation: Bool
 
-  static func primary(_ links: [Self], on page: URL, preferred: Int = 0) -> Int? {
+  private var plainPath: String? {
+    guard destination.query == nil, destination.fragment == nil,
+      let path = URLComponents(url: destination, resolvingAgainstBaseURL: false)?.percentEncodedPath,
+      let decoded = path.removingPercentEncoding, !decoded.contains("%")
+    else { return nil }
+    let words = decoded.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+      .joined(separator: " ")
+    guard !RiskWords.risky(words),
+      !words.contains(#/\b(?:log ?out|sign ?out|unsubscribe|check out|place order|revoke|reset|download)\b/#)
+    else { return nil }
+    return path
+  }
+
+  static func primary(
+    _ links: [Self], on page: URL, preferred: Int = 0, returningTo start: PageAddress? = nil,
+    checkingSelection: Bool = false
+  ) -> Int? {
     guard links.count > 1, page.scheme == "https", let host = page.host,
       page.user == nil, page.password == nil, links.indices.contains(preferred)
     else { return nil }
+    // Two navigation trails can call different destinations by the same
+    // name. An explicit return can use the unique exact address seen
+    // earlier in this tab. Never infer a parent by trimming the URL.
+    let navigation = links.indices.filter { links[$0].navigation }
+    if navigation.count > 1 {
+      guard let current = PageAddress(page), links.allSatisfy({
+        current.sameOrigin(as: $0.destination) && $0.plainPath != nil
+      }) else { return nil }
+      if let start {
+        let addresses = Set(navigation.map { links[$0].destination.absoluteString })
+        guard links.allSatisfy({ addresses.contains($0.destination.absoluteString) && $0.destination != page })
+        else { return nil }
+        let matches = navigation.filter { PageAddress(links[$0].destination) == start }
+        guard matches.count == 1, let route = matches.first else { return nil }
+        // A body link can be a second copy of this same destination.
+        // Keep an explicit selection, but never swap a different target.
+        if checkingSelection {
+          return PageAddress(links[preferred].destination) == start ? preferred : nil
+        }
+        return route
+      }
+      // Only check the link the caller already selected. If its sole
+      // namesake points to the current page, there is just one new
+      // destination. Never turn a bare section name into that choice.
+      guard checkingSelection, links.count == 2, links[preferred].destination != page,
+        PageAddress(links[1 - preferred].destination) == current
+      else { return nil }
+      return preferred
+    }
     let index: Int
-    if let first = links.firstIndex(where: \.navigation) {
-      guard links.lastIndex(where: \.navigation) == first else { return nil }
+    if let first = navigation.first {
       index = first
     } else {
       // A cover and a heading often have the very same link. Preserve
@@ -71,16 +115,7 @@ struct SectionLink {
       guard links.allSatisfy({ $0.destination.absoluteString == chosen }) else { return nil }
       index = preferred
     }
-    guard links[index].destination.query == nil, links[index].destination != page,
-      let path = URLComponents(url: links[index].destination, resolvingAgainstBaseURL: false)?.percentEncodedPath,
-      let decoded = path.removingPercentEncoding, !decoded.contains("%")
-    else { return nil }
-
-    let words = decoded.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-      .joined(separator: " ")
-    guard !RiskWords.risky(words),
-      !words.contains(#/\b(?:log ?out|sign ?out|unsubscribe|check out|place order|revoke|reset|download)\b/#)
-    else { return nil }
+    guard links[index].destination != page, let path = links[index].plainPath else { return nil }
     for link in links {
       let url = link.destination
       guard url.scheme == "https", url.host == host, url.port == page.port,
@@ -123,7 +158,9 @@ extension Control {
 @_spi(Raystep) extension Frame {
   /// Only for an unqualified section name. Keep ordinals and explicit targets
   /// bound to their original control. Normal dispatch and rechecks still apply.
-  @MainActor public func primaryNavigationLink(for item: Control) -> Control? {
+  @MainActor public func primaryNavigationLink(
+    for item: Control, returningTo start: PageIdentity? = nil, checkingSelection: Bool = false
+  ) -> Control? {
     guard dialog == nil, item.linkHash != nil, !item.fieldName.isEmpty,
       item.label.count < "AXLink ".count + 100, !CaptureScope.sensitiveLabel(item.label),
       let document, let page = attribute(document, "AXURL") as? URL, showsPage(page),
@@ -137,12 +174,40 @@ extension Control {
       guard canReference(match), let link = match.sectionLink(in: document) else { return nil }
       links.append(link)
     }
-    guard let index = SectionLink.primary(links, on: page, preferred: preferred) else { return nil }
+    guard start == nil || start?.view == identity,
+      let index = SectionLink.primary(links, on: page, preferred: preferred,
+        returningTo: start?.address, checkingSelection: checkingSelection)
+    else { return nil }
     let selected = matches[index]
     guard selected.rect.hasTargetArea,
       let current = Control(selected.ref), current.same(as: selected)
     else { return nil }
+    if links.filter(\.navigation).count > 1 {
+      guard let area = DocumentReadback(self)?.area, area.contains(selected.rect),
+        visibleLabel(selected.ref, in: selected.rect) != nil else { return nil }
+    }
     return selected
+  }
+
+  /// The unique navigation link to the first page may be beyond the
+  /// suggestion limit. Never propose an unrelated twin or a hidden copy.
+  @MainActor public func returnSuggestion(to start: PageIdentity) -> Int? {
+    guard start.view == identity, pageIdentity != nil, pageIdentity != start,
+      let page = DocumentReadback(self)
+    else { return nil }
+    var labels = Set<String>()
+    let until = ContinuousClock.now + .milliseconds(60)
+    for item in controls where start.matches(link: item.linkHash) {
+      guard !Task.isCancelled, ContinuousClock.now < until else { break }
+      guard labels.insert(ControlLabel.normalized(item.label)).inserted else { continue }
+      guard let chosen = primaryNavigationLink(for: item, returningTo: start),
+        start.matches(link: chosen.linkHash), page.area.contains(chosen.rect),
+        visibleLabel(chosen.ref, in: chosen.rect) != nil,
+        let index = controls.firstIndex(where: { $0.ref == chosen.ref })
+      else { continue }
+      return index
+    }
+    return nil
   }
 }
 

@@ -34,6 +34,78 @@ final class NavigationTests: XCTestCase {
     }
   }
 
+  func testAnExplicitReturnMustMatchExactlyOneSafeNavigationDestination() throws {
+    let home = link("/team", menu: true)
+    let folder = link("/team/files", menu: true)
+    let start = try XCTUnwrap(PageAddress(home.destination))
+    XCTAssertNil(SectionLink.primary([home, folder], on: page))
+    XCTAssertEqual(SectionLink.primary([home, folder], on: page, returningTo: start), 0)
+    XCTAssertEqual(SectionLink.primary([folder, home], on: page, returningTo: start), 1)
+    XCTAssertNil(SectionLink.primary([folder, home, home], on: page, returningTo: start))
+    XCTAssertNil(SectionLink.primary([folder, link("/team", menu: false)], on: page, returningTo: start))
+    for other in ["/team/", "/Team", "/different", "/team?ref=old", "/team#news"] {
+      let wrong = PageAddress(link(other).destination)
+      XCTAssertNil(SectionLink.primary([folder, home], on: page, returningTo: wrong))
+    }
+    for route in [
+      "/team/overview", "/sign-out", "/buy", "/%72eset", "/%2562uy", "/team/orders?confirm",
+      "/team#more", "http://example.com/team", "https://other.example.com/team",
+      "https://example.com:8443/team", "https://user@example.com/team"
+    ] {
+      let other = link(route, menu: true)
+      XCTAssertNil(SectionLink.primary([home, other], on: page, returningTo: start), route)
+      XCTAssertNil(SectionLink.primary([home, other], on: page, returningTo: PageAddress(other.destination)), route)
+    }
+  }
+
+  func testArticleCopiesOfBothNavigationChoicesCannotCrowdOutTheReturn() throws {
+    let a = link("/reference/widgets", menu: true)
+    let b = link("/reference/browser/widgets", menu: true)
+    let article = [link("/reference/widgets"), link("/reference/browser/widgets")]
+    let start = try XCTUnwrap(PageAddress(b.destination))
+    for links in [[a, b] + article, article + [b, a]] {
+      XCTAssertNil(SectionLink.primary(links, on: page))
+      let back = try XCTUnwrap(SectionLink.primary(links, on: page, returningTo: start))
+      XCTAssertEqual(links[back].destination, b.destination)
+      XCTAssertTrue(links[back].navigation)
+      for index in links.indices {
+        let checked = SectionLink.primary(links, on: page, preferred: index,
+          returningTo: start, checkingSelection: true)
+        XCTAssertEqual(checked, links[index].destination == b.destination ? index : nil)
+      }
+    }
+    let other = link("/other")
+    XCTAssertNil(SectionLink.primary([a, b, other], on: page, returningTo: start))
+    XCTAssertNil(SectionLink.primary([a, b, b] + article, on: page, returningTo: start))
+    XCTAssertNil(SectionLink.primary([a, b, link("/reference/widgets#other")], on: page, returningTo: start))
+  }
+
+  func testCheckingAnAlreadyChosenAlternativeKeepsTheCurrentPageOutOfContention() {
+    let here = link("/team/overview", menu: true)
+    let elsewhere = link("/other/overview", menu: true)
+    for pair in [[here, elsewhere], [elsewhere, here]] {
+      let next = pair[0].destination == page ? 1 : 0
+      XCTAssertNil(SectionLink.primary(pair, on: page, preferred: next))
+      XCTAssertEqual(SectionLink.primary(pair, on: page, preferred: next, checkingSelection: true), next)
+      XCTAssertNil(SectionLink.primary(pair, on: page, preferred: 1 - next, checkingSelection: true))
+    }
+    for other in [
+      "/team/overview#here", "/team/overview?sort=asc", "/other/overview",
+      "/second/overview", "https://elsewhere.org/team/overview"
+    ] {
+      let pair = [elsewhere, link(other, menu: true)]
+      XCTAssertNil(SectionLink.primary(pair, on: page, checkingSelection: true), other)
+    }
+    for other in [
+      "/pay", "/logout", "/account/reset", "/download", "/%64elete", "/profile?change",
+      "/other#anchor", "http://example.com/team", "https://other.example.com/team"
+    ] {
+      XCTAssertNil(SectionLink.primary([link(other, menu: true), here], on: page, checkingSelection: true), other)
+    }
+    XCTAssertNil(SectionLink.primary([elsewhere, here, here], on: page, checkingSelection: true))
+    XCTAssertNil(SectionLink.primary([elsewhere, link("/team/overview")], on: page, checkingSelection: true))
+  }
+
   func testDeepNavigationCanUseRemainingBudgetWithoutDisplacingAForm() {
     for role in ["AXLandmarkNavigation", "AXLandmarkComplementary", "AXLandmarkBanner"] {
       let region = WalkRegion.ordinary.entering(role, available: true)
