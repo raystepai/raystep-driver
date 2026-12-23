@@ -113,7 +113,7 @@ The server offers three tools. **observe** requests a window and returns a singl
 Add the package and link its library product to your target.
 
 ```swift
-.package(url: "https://github.com/raystepai/raystep-driver.git", exact: "0.2.0")
+.package(url: "https://github.com/raystepai/raystep-driver.git", exact: "0.3.0")
 ```
 
 ```swift

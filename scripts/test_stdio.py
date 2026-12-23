@@ -1,5 +1,6 @@
 """Exercise both public transports without prompting for Mac permissions."""
 import json
+from pathlib import Path
 import subprocess
 import sys
 
@@ -16,6 +17,9 @@ with subprocess.Popen([binary, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.
             return reply
 
     init = send("initialize", {"protocolVersion": "2025-11-25"})
+    log = (Path(__file__).resolve().parents[1] / "CHANGELOG.md").read_text()
+    version = log.split("\n## ", 1)[1].split()[0]
+    assert init["result"]["serverInfo"] == {"name": "raystep-driver", "version": version}
     assert init["result"]["capabilities"] == {"tools": {}}
     send("notifications/initialized", request_id=None)
     tools = send("tools/list")["result"]["tools"]
