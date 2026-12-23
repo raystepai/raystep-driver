@@ -1,5 +1,10 @@
 # Raystep Driver releases
 
+## 0.5.4 • 23 December 2026
+
+* When a web search replaces its editor during input, suppress the key release and let the existing same-form replacement check verify the new field. A redirect into an unrelated editor stays unconfirmed.
+* Provide a bounded reading hint for aligned numeric comparisons in the redacted document. Missing columns suppress the row. The optional fast reader has no role in input, approval or validation.
+
 ## 0.5.3 • 23 December 2026
 
 * Drive sends a named web search edit as one text event. Recheck focus and the exact value before releasing the key so a suggestion list can update without sending a release to a redirected editor.

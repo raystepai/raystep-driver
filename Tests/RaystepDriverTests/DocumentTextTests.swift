@@ -10,6 +10,23 @@ final class DocumentTextTests: XCTestCase {
     Line(text, box: CGRect(x: x, y: y, width: 0.10, height: 0.03))
   }
 
+  func testAComparisonNeverShiftsTheRemainingValuesIntoAMissingColumn() {
+    let heading = [line("Small", 0.36, 0.80), line("Large", 0.66, 0.80)]
+    let values = [line("Pages", 0.1, 0.60), line("250", 0.37, 0.60), line("2,500", 0.65, 0.60)]
+    func hint(_ rows: [Line], masks: [CGRect] = []) -> String {
+      DocumentText(rows, image: image, page: image, masks: masks).comparison
+    }
+    XCTAssertEqual(hint(heading + values), "Pages | Small = 250 | Large = 2,500")
+    XCTAssertEqual(hint(heading + values + [line("Users", 0.1, 0.45), line("30", 0.65, 0.45)]),
+      "Pages | Small = 250 | Large = 2,500")
+    XCTAssertEqual(hint(heading + values, masks: [CGRect(x: 480, y: 235, width: 40, height: 20)]), "")
+    XCTAssertEqual(hint(heading + [values[0], line("100", 0.22, 0.60), values[2]]), "")
+    XCTAssertEqual(hint([heading[0], line("Small", 0.66, 0.80)] + values), "")
+    XCTAssertEqual(hint(values), "")
+    let repeatedCaption = [line("Monthly", 0.36, 0.70), line("Quarterly", 0.66, 0.70)]
+    XCTAssertEqual(hint(heading + repeatedCaption + values), "Pages | Small = 250 | Large = 2,500")
+  }
+
   func testPassageAfterNavigationUsesJustTheTwoAlignedLines() {
     let header = line(String(repeating: "Item ", count: 100), 0.24, 0.72)
     let first = Line("Bring the original ticket to the entrance.",

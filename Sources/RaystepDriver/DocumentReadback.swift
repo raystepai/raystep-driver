@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import ImageIO
 import Vision
 
@@ -22,14 +23,16 @@ import Vision
     location = (attribute(document, "AXURL") as? URL)?.hashValue
   }
 
-  private static func recognize(_ handler: VNImageRequestHandler) throws -> [DocumentText.Line] {
+  private static func recognize(
+    _ handler: VNImageRequestHandler, level: VNRequestTextRecognitionLevel = .accurate
+  ) throws -> [DocumentText.Line] {
     let request = VNRecognizeTextRequest()
-    request.recognitionLevel = .accurate
+    request.recognitionLevel = level
     request.usesLanguageCorrection = false
     request.minimumTextHeight = 0.006
     try handler.perform([request])
     return (request.results ?? []).compactMap { result in
-      guard let top = result.topCandidates(1).first, top.confidence >= 0.8 else { return nil }
+      guard let top = result.topCandidates(1).first, top.confidence >= (level == .fast ? 0.5 : 0.8) else { return nil }
       return DocumentText.Line(top.string, box: result.boundingBox)
     }
   }
@@ -57,6 +60,31 @@ import Vision
     return try recognize(VNImageRequestHandler(cgImage: enlarged)).map {
       $0.uncropped(from: crop, image: size)
     }
+  }
+
+  static func quickLines(_ data: Data) throws -> [DocumentText.Line] {
+    guard let image = CIImage(data: data), max(image.extent.width, image.extent.height) <= 1280
+    else { return [] }
+    // At sharing resolution adjacent strokes can merge. Keep the full
+    // image aspect ratio so Vision's normalized boxes need no remapping.
+    let detail = image.applyingFilter("CILanczosScaleTransform", parameters: [
+      "inputScale": 2, "inputAspectRatio": 1,
+    ]).applyingFilter("CIUnsharpMask", parameters: ["inputRadius": 1.5, "inputIntensity": 0.5])
+    let context = CIContext(options: [.useSoftwareRenderer: true, .workingColorSpace: NSNull()])
+    guard let enlarged = context.createCGImage(detail, from: detail.extent) else { return [] }
+    return try recognize(VNImageRequestHandler(cgImage: enlarged), level: .fast)
+  }
+
+  @MainActor private static let hints = DocumentReader { data, _ in (try? quickLines(data)) ?? [] }
+
+  /// A low-confidence reading aid for aligned numeric comparisons.
+  /// Only return a bounded text excerpt, never targets or validation evidence.
+  @MainActor public func comparisonHint(_ view: Frame) async throws -> String {
+    guard view.pixelSource == .captured, self == DocumentReadback(view),
+      let lines = try await Self.hints.read(view.jpeg, within: .milliseconds(350)),
+      self == DocumentReadback(view)
+    else { return "" }
+    return visibleText(lines, in: view).comparison
   }
 
   @MainActor private static var reader: DocumentReader?
@@ -87,6 +115,10 @@ import Vision
 
   @MainActor public func read(_ view: Frame, region: CGRect? = nil) async throws -> DocumentText? {
     guard let lines = try await Self.reader?.read(view.jpeg, region: region) else { return nil }
+    return visibleText(lines, in: view)
+  }
+
+  private func visibleText(_ lines: [DocumentText.Line], in view: Frame) -> DocumentText {
     let privateAreas = view.masks.map { $0.insetBy(dx: -view.maskMargin, dy: -view.maskMargin) }
     return DocumentText(lines, image: view.bounds, page: area, masks: privateAreas)
   }

@@ -9,20 +9,26 @@ from run import Fixture, local_review, process, receive, require, send, sync_pla
 QUERY = "stainless steel coffee grinder"
 
 
-def check(fixture, binary, prior, move):
+def check(fixture, binary, prior, move, replace=False):
     page = fixture.page
-    page.evaluate("""([prior, move]) => {
-        document.body.innerHTML = '<input aria-label="Search products"><input aria-label="Other"><output></output>';
-        const [search, other, result] = document.body.children;
+    page.evaluate("""([prior, move, replace]) => {
+        document.body.innerHTML = '<form role="search"><input aria-label="Search products"><input aria-label="Other"><output></output></form>';
+        const [search, other, result] = document.querySelector('form').children;
         search.value = prior;
         window.events = [];
         search.oninput = () => {
             events.push(search.value);
             if (move) other.focus();
+            if (replace) {
+                const next = search.cloneNode();
+                next.onkeyup = () => events.push("unexpected release");
+                search.replaceWith(next);
+                next.focus();
+            }
         };
         search.onkeyup = () => result.value = search.value;
         other.oninput = other.onkeyup = () => events.push("wrong target");
-    }""", [prior, move])
+    }""", [prior, move, replace])
     page.wait_for_timeout(300)
     with process([binary, "session"]) as child:
         send(child, dict(tool="observe"))
@@ -38,9 +44,9 @@ def check(fixture, binary, prior, move):
         page.wait_for_timeout(300)
         fixture.guard()
         actual = page.evaluate("[events, document.querySelector('output').value]")
-        print(prior, move, receipt.get("status"), actual, flush=True)
+        print(prior, move, replace, receipt.get("status"), actual, flush=True)
         expected = "sent_unconfirmed" if move else "verified"
-        return actual == [[QUERY], "" if move else QUERY] and receipt.get("status") == expected
+        return actual == [[QUERY], "" if move or replace else QUERY] and receipt.get("status") == expected
 
 
 if __name__ == "__main__":
@@ -55,5 +61,6 @@ if __name__ == "__main__":
         binary = os.environ.get("RAYSTEP_DRIVER", ".build/release/raystep-driver")
         results = [check(fixture, binary, prior, move) for prior, move in [
             ("", False), ("old", False), ("", True)]]
+        results.append(check(fixture, binary, "", False, replace=True))
         browser.close()
         require(all(results), "Search suggestions, single delivery or focus isolation failed")

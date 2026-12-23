@@ -1502,8 +1502,16 @@ import ScreenCaptureKit
           {
             let target = webFill.hasText("") ? webFill : try await webFill.selectAll()
             try await SkyLight.type(text, to: pid, singleEvent: true, beforeRelease: {
+              // A page can replace the editor during input. Never send a
+              // release to its successor. Let normal readback verify the
+              // replacement against the original field, form and location.
+              var role: CFTypeRef?
+              if AXUIElementCopyAttributeValue(field, kAXRoleAttribute as CFString, &role) == .invalidUIElement {
+                return false
+              }
               try checkFocus(field)
               guard target.hasText(text) else { throw Issue.editorChanged }
+              return true
             }) {
               try checkFocus(field)
               guard let current = Control(field), current.writableValue, target.same(as: current)

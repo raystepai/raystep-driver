@@ -76,6 +76,32 @@ public struct DocumentText {
     row.map(\.text).joined(separator: " | ")
   }
 
+  /// A missing or hidden value must never shift a number into another
+  /// column. Require an entire row of values under distinct headings.
+  var comparison: String {
+    var result = ""
+    for (i, row) in rows.prefix(60).enumerated() where (3...9).contains(row.count) {
+      let values = row.dropFirst()
+      guard let label = row.first, label.text.contains(where: \.isLetter),
+        values.allSatisfy({ $0.text.wholeMatch(of: #/[0-9]+(?:[,.][0-9]+)*%?/#) != nil })
+      else { continue }
+      // Column headings precede per-column captions and buttons.
+      // Keep the search local so a distant section cannot title a row.
+      let titles = rows[..<i].suffix(12).first { titles in
+        titles.count == values.count && Set(titles.map(\.text)).count == titles.count
+          && zip(titles, values).allSatisfy { title, value in
+            title.text.contains(where: \.isLetter) && abs(title.box.midX - value.box.midX) < 0.025
+          }
+      }
+      guard let titles else { continue }
+      let pairs = zip(titles, values).map { $0.text + " = " + $1.text }
+      let line = ([label.text] + pairs).joined(separator: " | ")
+      guard result.count + line.count + 1 <= Self.limit else { break }
+      result += (result.isEmpty ? "" : "\n") + line
+    }
+    return result
+  }
+
   public var excerpt: String {
     String(rows.map(Self.format).joined(separator: "\n").prefix(Self.limit))
   }

@@ -92,7 +92,7 @@ import AppKit
   /// Types `text` one character at a time: Return and Tab as their keys, the rest as Unicode.
   static func type(
     _ text: String, to pid: pid_t, singleEvent: Bool = false,
-    beforeRelease: (() throws -> Void)? = nil, check: () throws -> Void
+    beforeRelease: (() throws -> Bool)? = nil, check: () throws -> Void
   ) async throws {
     func sendText(_ part: String) async throws {
       try Task.checkCancellation()
@@ -106,7 +106,7 @@ import AppKit
           if !down, let beforeRelease {
             // Give a synchronous input handler time to move focus before keyup.
             try await Task.sleep(for: .milliseconds(25))
-            try beforeRelease()
+            guard try beforeRelease() else { return }
           }
           guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
           else { throw Unavailable() }

@@ -87,6 +87,8 @@ The [runner](run.py) gives each driver the same target as a fraction of the wind
 
 ## Check live search input
 
+The replacement case swaps the focused editor after a single input event. The replacement must preserve the value and pass normal form verification without a second event. An unrelated focus change must stay unconfirmed.
+
 With the same Mac permissions and Python environment, run the following from the repository root after building the release executable. This opens a disposable Chrome window and accepts only the fixed local search edits. The page checks its own input history and suggestion text. The third trial moves focus during input and checks that the next field never receives a key release.
 
 ```sh
