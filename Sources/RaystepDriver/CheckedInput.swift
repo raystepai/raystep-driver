@@ -88,7 +88,14 @@ import AppKit
       if !held.active { try await waitForInput() }
       fresh = try await recheck(step, planned: frame, in: t, reviewed: review)
     } while !held.active && inputPaused
-    var scroll = step.op == .scroll ? ScrollProbe(step, in: fresh, covered: coveredScroll) : nil
+    if let (link, requested) = frame.linkReveal {
+      guard step == requested, mode == .drive, step.op == .scroll, !held.active,
+        frame.pageIdentity == fresh.pageIdentity, fresh.document == frame.document,
+        frame.masks == fresh.masks, frame.maskMargin == fresh.maskMargin
+      else { throw ViewChanged() }
+      fresh.linkReveal = (link, requested)
+    }
+    var scroll = step.op == .scroll && fresh.linkReveal == nil ? ScrollProbe(step, in: fresh, covered: coveredScroll) : nil
     // A covered browser can return the whole document while updating its
     // hit test. If we saw no rows, give that read one more frame. No input yet.
     if coveredScroll, scroll?.trackingRows == false {
@@ -356,6 +363,33 @@ import AppKit
       observed(.view(after))
       try update(.verified(report))
       return report
+    }
+    if let (link, _) = fresh.linkReveal {
+      // Movement alone cannot tell us whether the requested link arrived.
+      // Never send a wheel or a press on an uncertain reveal.
+      // The browser may animate the full jump. Wait on cheap geometry
+      // reads before spending a capture. A rectangle is never proof alone.
+      let deadline = ContinuousClock.now + .seconds(2)
+      var attempts = 0
+      while ContinuousClock.now < deadline, attempts < 2 {
+        try await Task.sleep(for: .milliseconds(60))
+        try checkTaskAccess()
+        guard current(fresh), let rect = bounds(link.ref) else { throw ViewChanged() }
+        guard rect.targetableLink(in: link.viewport) else { continue }
+        attempts += 1
+        let after = try await t.capture()
+        try checkTaskAccess()
+        guard current(fresh), current(after), after.pageIdentity == link.page,
+          after.document == link.document, after.masks == fresh.masks,
+          after.maskMargin == fresh.maskMargin else { throw ViewChanged() }
+        if link.matches(after, at: .visible) {
+          observed(.view(after))
+          let report = "The requested link is visible after scrolling. It has not been pressed."
+          try update(.verified(report))
+          return "Verified · " + report
+        }
+      }
+      throw Issue("Scroll sent. Could not verify the link in view. No press sent.")
     }
     if let scroll {
       let report = try await verifyScroll(scroll, after: fresh, in: t) { observed(.view($0)) }

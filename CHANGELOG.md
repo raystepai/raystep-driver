@@ -1,5 +1,9 @@
 # Raystep Driver releases
 
+## 0.5.5 • 23 December 2026
+
+* A Drive host can ask the browser to scroll to a unique named link in the current document. The driver rechecks the link, page, visibility and masks, then verifies the original link with a fresh frame and a hit test. Scrolling never activates the link. A click requires a separate action.
+
 ## 0.5.4 • 23 December 2026
 
 * When a web search replaces its editor during input, suppress the key release and let the existing same-form replacement check verify the new field. A redirect into an unrelated editor stays unconfirmed.

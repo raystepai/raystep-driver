@@ -1906,6 +1906,14 @@ import ScreenCaptureKit
       event.postToPid(pid)
     }
     if step.op == .scroll {
+      if let (link, requested) = frame.linkReveal {
+        guard step == requested, !background, !held.active, let window = frame.window, CFEqual(window, front),
+          link.matches(frame, at: link.position) else { throw ViewChanged() }
+        try Task.checkCancellation()
+        guard AXUIElementPerformAction(link.ref, "AXScrollToVisible" as CFString) == .success
+        else { throw Issue("The page did not confirm the scroll request. No press sent.") }
+        return
+      }
       if background, let scrollProbe {
         if try await scrollProbe.revealRow(in: self, from: frame, at: start) { return }
         // A covered renderer can replay a queued wheel when it becomes visible.
@@ -2566,6 +2574,7 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
   public var jpeg: Data
   public let bounds: CGRect, controls: [Control], captured: ContinuousClock.Instant
   public var dialog: CGRect?
+  var linkReveal: (PageLookup, Step)?
   public var dialogOwner: AXUIElement?
   // Readback only. This never makes controls behind a dialog actionable.
   var searchListOwner: AXUIElement?
