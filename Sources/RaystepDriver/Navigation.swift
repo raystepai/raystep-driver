@@ -56,17 +56,45 @@ struct SectionLink {
   let destination: URL
   let navigation: Bool
 
-  private var plainPath: String? {
-    guard destination.query == nil, destination.fragment == nil,
+  private var plainPath: String? { destination.query == nil ? navigationPath : nil }
+
+  private var navigationPath: String? {
+    guard destination.fragment == nil,
       let path = URLComponents(url: destination, resolvingAgainstBaseURL: false)?.percentEncodedPath,
       let decoded = path.removingPercentEncoding, !decoded.contains("%")
     else { return nil }
     let words = decoded.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
       .joined(separator: " ")
     guard !RiskWords.risky(words),
-      !words.contains(#/\b(?:log ?out|sign ?out|unsubscribe|check out|place order|revoke|reset|download)\b/#)
+      !words.contains(#/\b(?:log ?out|sign ?out|unsubscribe|check out|place order|revoke|reset|download|activate|deactivate)\b/#)
     else { return nil }
     return path
+  }
+
+  /// Content identifiers are part of the address. Compare the exact URL,
+  /// including any source or pagination parameters. Keep actions and redirects out.
+  private var contentAddress: Bool {
+    guard navigationPath != nil else { return false }
+    guard destination.query != nil else { return true }
+    guard let items = URLComponents(url: destination, resolvingAgainstBaseURL: false)?.queryItems
+    else { return false }
+    let identifiers: Set<String> = ["id", "v", "item", "page", "list", "article", "video", "index"]
+    var keys = Set<String>()
+    for item in items {
+      guard identifiers.contains(item.name) || ["pp", "ref", "source"].contains(item.name),
+        keys.insert(item.name).inserted, let value = item.value,
+        value.wholeMatch(of: #/[A-Za-z0-9_-]+={0,2}/#) != nil, !RiskWords.risky(value)
+      else { return false }
+    }
+    return !keys.isDisjoint(with: identifiers)
+  }
+
+  static func contentChoices(_ links: [Self], on page: URL) -> Bool {
+    guard links.count > 1, let current = PageAddress(page) else { return false }
+    return links.allSatisfy {
+      !$0.navigation && current.sameOrigin(as: $0.destination)
+        && $0.destination != page && $0.contentAddress
+    }
   }
 
   static func primary(
@@ -105,15 +133,13 @@ struct SectionLink {
       else { return nil }
       return preferred
     }
-    let index: Int
-    if let first = navigation.first {
-      index = first
-    } else {
+    guard let index = navigation.first else {
       // A cover and a heading often have the very same link. Preserve
       // the exact control the caller selected when they are equivalent.
       let chosen = links[preferred].destination.absoluteString
-      guard links.allSatisfy({ $0.destination.absoluteString == chosen }) else { return nil }
-      index = preferred
+      guard links.allSatisfy({ $0.destination.absoluteString == chosen }),
+        contentChoices(links, on: page) else { return nil }
+      return preferred
     }
     guard links[index].destination != page, let path = links[index].plainPath else { return nil }
     for link in links {
@@ -161,6 +187,21 @@ extension Control {
   @MainActor public func primaryNavigationLink(
     for item: Control, returningTo start: PageIdentity? = nil, checkingSelection: Bool = false
   ) -> Control? {
+    guard case .primary(let link) = navigationChoice(
+      for: item, returningTo: start, checkingSelection: checkingSelection)
+    else { return nil }
+    return link
+  }
+
+  public enum NavigationChoice {
+    case primary(Control)
+    case distinctContent
+  }
+
+  /// Distinct destinations require a choice. The URLs stay in the driver.
+  @MainActor public func navigationChoice(
+    for item: Control, returningTo start: PageIdentity? = nil, checkingSelection: Bool
+  ) -> NavigationChoice? {
     guard dialog == nil, item.linkHash != nil, !item.fieldName.isEmpty,
       item.label.count < "AXLink ".count + 100, !CaptureScope.sensitiveLabel(item.label),
       let document, let page = attribute(document, "AXURL") as? URL, showsPage(page),
@@ -174,10 +215,15 @@ extension Control {
       guard canReference(match), let link = match.sectionLink(in: document) else { return nil }
       links.append(link)
     }
-    guard start == nil || start?.view == identity,
-      let index = SectionLink.primary(links, on: page, preferred: preferred,
-        returningTo: start?.address, checkingSelection: checkingSelection)
-    else { return nil }
+    guard start == nil || start?.view == identity else { return nil }
+    guard let index = SectionLink.primary(links, on: page, preferred: preferred,
+      returningTo: start?.address, checkingSelection: checkingSelection)
+    else {
+      guard checkingSelection, start == nil, SectionLink.contentChoices(links, on: page),
+        item.rect.hasTargetArea, Control(item.ref)?.same(as: item) == true
+      else { return nil }
+      return .distinctContent
+    }
     let selected = matches[index]
     guard selected.rect.hasTargetArea,
       let current = Control(selected.ref), current.same(as: selected)
@@ -186,7 +232,7 @@ extension Control {
       guard let area = DocumentReadback(self)?.area, area.contains(selected.rect),
         visibleLabel(selected.ref, in: selected.rect) != nil else { return nil }
     }
-    return selected
+    return .primary(selected)
   }
 
   /// The unique navigation link to the first page may be beyond the

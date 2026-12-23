@@ -138,7 +138,7 @@ private func write(_ response: Object) {
         return reply([
           "protocolVersion": supported.contains(version) ? version : "2025-11-25",
           "capabilities": ["tools": Object()],
-          "serverInfo": ["name": "raystep-driver", "version": "0.5.1"],
+          "serverInfo": ["name": "raystep-driver", "version": "0.5.2"],
         ])
       case "ping": return reply([:])
       case "tools/list": return reply(["tools": Self.tools])

@@ -1,5 +1,10 @@
 # Raystep Driver releases
 
+## 0.5.2 • 23 December 2026
+
+* Recognise repeated links to the same content when the address contains an item ID, pagination or source information. Keep the selected control and compare the entire destination, including the query.
+* Distinguish different content destinations from equivalent links. Names alone cannot choose between different items. Popup, origin, address, visibility and input checks still apply.
+
 ## 0.5.1 • 23 December 2026
 
 * When a form redirects the keyboard during an edit, an explicit focus request can still choose the next field. A redirect alone never authorises typing there. Asking again for the same editor still avoids a redundant input.

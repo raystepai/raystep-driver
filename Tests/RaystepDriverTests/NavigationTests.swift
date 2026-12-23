@@ -34,6 +34,47 @@ final class NavigationTests: XCTestCase {
     }
   }
 
+  func testRepeatedContentIdentifiersKeepTheExactSelectedLink() {
+    for route in [
+      "/watch?v=aB_2-7", "/reader?id=8392", "/library?item=note-2&page=4",
+      "/watch?v=abc123&pp=c2FtcGxlZA%3D%3D", "/reader?id=42&ref=YQ=="
+    ] {
+      let copies = [link(route), link(route)]
+      XCTAssertEqual(SectionLink.primary(copies, on: page), 0, route)
+      XCTAssertEqual(SectionLink.primary(copies, on: page, preferred: 1, checkingSelection: true), 1, route)
+      XCTAssertNil(SectionLink.primary(copies, on: copies[0].destination), route)
+    }
+    let item = link("/watch?v=aB_2-7")
+    for other in ["/watch?v=ab_2-7", "/watch?v=aB_2-7&page=3", "/watch", "/other?v=aB_2-7"] {
+      XCTAssertNil(SectionLink.primary([item, link(other)], on: page, checkingSelection: true), other)
+    }
+  }
+
+  func testDifferentContentLinksNeedAChoiceAndNeverResolveByName() {
+    let links = [link("/watch?v=abc"), link("/watch?v=ABC")]
+    XCTAssertTrue(SectionLink.contentChoices(links, on: page))
+    XCTAssertNil(SectionLink.primary(links, on: page, checkingSelection: true))
+    XCTAssertFalse(SectionLink.contentChoices([links[0], link("/pay?id=4")], on: page))
+    XCTAssertFalse(SectionLink.contentChoices([links[0], link("/about", menu: true)], on: page))
+    XCTAssertFalse(SectionLink.contentChoices([links[0], link("/team/overview")], on: page))
+  }
+
+  func testAQueryCannotTurnAnActionOrAnUntrustedURLIntoAContentLink() {
+    for route in [
+      "/checkout?id=9", "/%64elete?id=7", "/sign-out?v=1", "/activate?key=test", "/order?id=9&action=pay",
+      "/change?id=delete", "/reader?id=2&id=3", "/watch?v=", "/reader?id=4#confirm",
+      "/watch?v=abc%26action%3Ddelete", "/activate?ref=test", "/request?id=2&token=abc",
+      "/subscribe?item=report", "/account/authorize?id=test", "/pay?id=9", "/view?next=https://example.org",
+      "http://example.com/watch?v=8", "https://example.org/watch?v=8",
+      "https://example.com:444/watch?v=8", "https://user@example.com/watch?v=8"
+    ] {
+      let copies = [link(route), link(route)]
+      XCTAssertFalse(SectionLink.contentChoices(copies, on: page), route)
+      XCTAssertNil(SectionLink.primary(copies, on: page), route)
+      XCTAssertNil(SectionLink.primary(copies, on: page, preferred: 1, checkingSelection: true), route)
+    }
+  }
+
   func testAnExplicitReturnMustMatchExactlyOneSafeNavigationDestination() throws {
     let home = link("/team", menu: true)
     let folder = link("/team/files", menu: true)
