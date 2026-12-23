@@ -1,5 +1,12 @@
 # Raystep Driver releases
 
+## 0.4.0 • 23 December 2026
+
+* Swift clients can request the final value of a named checkbox with `Observation.setting(_:checked:)`. An already satisfied request produces no action.
+* Each change stays bound to the original view. The driver rechecks the control before pressing and verifies the requested value afterwards. Existing local approval still applies.
+* `ToggleRequest` also understands “enable” and “disable” followed by exact control names.
+* When a page replaces controls during a read, the driver can try a fresh observation sooner. It never repeats input during this recovery.
+
 ## 0.3.0 • 23 December 2026
 
 * The driver checks the visible page and its scroll area before offering a link. Browsers sometimes report offscreen links as one-pixel strips.

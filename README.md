@@ -113,7 +113,7 @@ The server offers three tools. **observe** requests a window and returns a singl
 Add the package and link its library product to your target.
 
 ```swift
-.package(url: "https://github.com/raystepai/raystep-driver.git", exact: "0.3.0")
+.package(url: "https://github.com/raystepai/raystep-driver.git", exact: "0.4.0")
 ```
 
 ```swift
@@ -159,6 +159,8 @@ func enableCaptions(_ session: DriverSession) async throws {
 ```
 
 Each name needs one visible checkbox with a readable state. A missing or ambiguous target throws. The action belongs to the observation that produced it. For several named switches, check the whole request again after each verified change. Stop on an unconfirmed result.
+
+If your planner already knows the control number and the requested result, use `try before.setting(3, checked: true)`. A matching state returns `nil`. Otherwise, pass the returned action and the same view to `session.act`. The driver rechecks the control after review and verifies the requested value after dispatch. A literal press still means one press. Only use an inferred state when you know the user asked for a change.
 
 ## What stays local
 
