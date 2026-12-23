@@ -199,12 +199,12 @@ public struct Permissions: Encodable {
       let menu = try step.menuPath.map { try AppMenu($0, frame: plan, mode: mode) }
       let replace = step.op == .type && step.element != nil
       let control = plan.actionTarget(step)
-      if try !plan.needsChange(step, replacing: replace) {
+      if try !plan.needsChange(step, replacing: replace, edits: held.edits) {
         let fresh = try await target.currentState().0
         try checkTaskAccess()
         try checkDocument(fresh)
         guard plan.identity == fresh.identity, let control, let same = fresh.control(step),
-          control.same(as: same), try !fresh.needsChange(step, replacing: replace)
+          control.same(as: same), try !fresh.needsChange(step, replacing: replace, edits: held.edits)
         else { throw ViewChanged() }
         return ActionResult(status: .verified, reason: "Already matches. No input sent.")
       }

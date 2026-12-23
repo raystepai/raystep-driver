@@ -1,5 +1,9 @@
 # Raystep Driver releases
 
+## 0.5.1 • 23 December 2026
+
+* When a form redirects the keyboard during an edit, an explicit focus request can still choose the next field. A redirect alone never authorises typing there. Asking again for the same editor still avoids a redundant input.
+
 ## 0.5.0 • 23 December 2026
 
 * Request a selected option, an expanded or collapsed section, or a checked or unchecked switch in Swift, the CLI and MCP. Explicit requests check the control before and after input. Literal presses remain literal.

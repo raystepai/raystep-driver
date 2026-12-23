@@ -44,6 +44,7 @@ extension Step {
   private var view: Frame.ViewIdentity?
   private enum Entry { case focus, insertion, replacement, canvas }
   private var last: (field: Control, entry: Entry)?
+  var intendedEditor: AXUIElement? { last?.field.ref }
   private var webEdit: WebEdit?
   private var values = [AXUIElement: Int]()
   private var restored = [AXUIElement: (value: Int, label: Int)]()

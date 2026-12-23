@@ -1,7 +1,18 @@
+import ApplicationServices
 import XCTest
-@testable import RaystepDriver
+@_spi(Raystep) @testable import RaystepDriver
 
 final class OutcomeTests: XCTestCase {
+  func testAFormRedirectIsNotAnExplicitRetarget() {
+    let requested = AXUIElementCreateApplication(getpid())
+    let other = AXUIElementCreateSystemWide()
+    XCTAssertTrue(Frame.focusMatches(requested, keyboard: requested, editor: nil))
+    XCTAssertTrue(Frame.focusMatches(requested, keyboard: requested, editor: requested))
+    XCTAssertFalse(Frame.focusMatches(requested, keyboard: requested, editor: other))
+    XCTAssertFalse(Frame.focusMatches(requested, keyboard: other, editor: requested))
+    XCTAssertFalse(Frame.focusMatches(requested, keyboard: nil, editor: nil))
+  }
+
   func testTheSameIntentRequiresFreshMatchingEvidence() throws {
     func view(_ label: String, selected: Bool? = nil, expanded: Bool? = nil,
               pending: Bool = false, duplicate: Bool = false) -> Observation {

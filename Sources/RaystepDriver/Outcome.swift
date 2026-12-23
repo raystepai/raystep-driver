@@ -37,14 +37,21 @@ extension Step {
 }
 
 @_spi(Raystep) extension Frame {
+  static func focusMatches(_ target: AXUIElement, keyboard: AXUIElement?, editor: AXUIElement?) -> Bool {
+    // A form may have redirected focus while typing. A different requested
+    // editor must still go through checked focus to bind subsequent typing.
+    keyboard == target && (editor == nil || editor == target)
+  }
+
   /// Only absolute requests can be satisfied without sending an input.
-  public func needsChange(_ step: Step, replacing: Bool = false) throws -> Bool {
+  public func needsChange(_ step: Step, replacing: Bool = false, edits: FormEdits? = nil) throws -> Bool {
     if step.op == .focus || (replacing && step.op == .type) {
       guard let item = control(step), item.editable else { return true }
       guard canReference(item),
         let now = Control(item.ref), now.same(as: item) else { throw ViewChanged() }
       if step.op == .type { return !now.hasText(step.text) }
-      return !now.focused || keyboardFocus != item.ref
+      return !now.focused
+        || !Self.focusMatches(item.ref, keyboard: keyboardFocus, editor: edits?.intendedEditor)
     }
     guard step.hasOutcome else { return true }
     guard step.op == .press, let item = control(step), let state = item.outcome(step),
