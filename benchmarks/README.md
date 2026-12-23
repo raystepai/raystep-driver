@@ -84,3 +84,11 @@ The [runner](run.py) gives each driver the same target as a fraction of the wind
 - `response` stores the Raystep receipt or an adapter's return category. `returned` means the call completed normally. A successful input call alone makes no promise about the final page state.
 - `read_ms` and `send_ms` measure the two timed requests. `adapter_ms` includes additional fixture checks and, for Raystep, the fresh process, picker, initial share, background preparation and shutdown. The other processes remain open throughout the run. The independent page checks happen afterwards.
 - The [earlier website CSV](results/browser-2026-12.csv) uses a different schema. Group by site, browser and action. Exclude a group if any driver has `outcome=skip`. The original sites can change. The archive supports rescoring those observations. The local fixture runs a new controlled experiment.
+
+## Check live search input
+
+With the same Mac permissions and Python environment, run the following from the repository root after building the release executable. This opens a disposable Chrome window and accepts only the fixed local search edits. The page checks its own input history and suggestion text. The third trial moves focus during input and checks that the next field never receives a key release.
+
+```sh
+RAYSTEP_DRIVER="$PWD/.build/release/raystep-driver" "$lab/venv/bin/python" benchmarks/test_search.py --run
+```

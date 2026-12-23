@@ -414,6 +414,17 @@ import ScreenCaptureKit
     let panel = inspection.activeDialog
     frame.dialog = panel?.rect.intersection(rect)
     if inspection.dialogs.count > 1 { frame.dialogOwner = panel?.ref }
+    if let panel,
+      let field = frame.controls.first(where: { $0.ref == frame.keyboardFocus }),
+      field.focused, field.searchInput, field.webField, frame.unmasked(field.rect),
+      Frame.attachedSearchList(panel.rect, below: field.rect,
+        modal: attribute(panel.ref, "AXModal") as? Bool,
+        otherPanels: inspection.dialogs.filter { $0.ref != panel.ref }.map(\.rect)),
+      let linked = attribute(field.ref, "AXLinkedUIElements") as? [AXUIElement],
+      linked.contains(where: { lies($0, in: panel.ref) })
+    {
+      frame.searchListOwner = field.ref
+    }
     frame.document = inspection.document
     frame.pageAddress = frame.document.flatMap { PageAddress(attribute($0, "AXURL") as? URL) }
     if let document = frame.document, let name = attribute(document, "AXTitle") as? String,
@@ -1457,8 +1468,7 @@ import ScreenCaptureKit
             throw ViewChanged()
           }
         }
-        // A focus handler can make a field read-only. Revalidate the same
-        // control and write to it directly, without falling back to keys.
+        // Revalidate after focus. Choose one delivery method before editing.
         if let webFill, let text = step.text {
           guard webFill.focused, !webFill.keyboardOnly, webFill.ref == field
           else { throw ViewChanged(beforeFill: true) }
@@ -1483,6 +1493,20 @@ import ScreenCaptureKit
               try checkFocus(field)
               guard let active = Control(field), destination.same(as: active),
                 draft == DraftField(active, in: frame), draft.plainText(active)
+              else { throw Issue.editorChanged }
+            }
+            return
+          }
+          if mode == .drive, webFill.searchInput, !text.isEmpty,
+            text.rangeOfCharacter(from: .controlCharacters) == nil
+          {
+            let target = webFill.hasText("") ? webFill : try await webFill.selectAll()
+            try await SkyLight.type(text, to: pid, singleEvent: true, beforeRelease: {
+              try checkFocus(field)
+              guard target.hasText(text) else { throw Issue.editorChanged }
+            }) {
+              try checkFocus(field)
+              guard let current = Control(field), current.writableValue, target.same(as: current)
               else { throw Issue.editorChanged }
             }
             return
@@ -2412,12 +2436,16 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
   public var fieldName: String {
     ControlLabel.normalized(String(label.drop(while: { $0 != " " })))
   }
-  public var searchBox: Bool {
+  // An ungrouped live search can listen for keys without providing a
+  // submit action. This signal must never authorise pressing Return.
+  public var searchInput: Bool {
     guard editable, !keyboardOnly, !addressBar else { return false }
     let name = fieldName
-    if name == "search" { return true }
-    return (name.hasPrefix("search ") || attribute(ref, "AXSubrole") as? String == "AXSearchField")
-      && searchArea != nil
+    return name == "search" || name.hasPrefix("search ")
+      || attribute(ref, "AXSubrole") as? String == "AXSearchField"
+  }
+  public var searchBox: Bool {
+    searchInput && (fieldName == "search" || searchArea != nil)
   }
   public var searchButton: Bool {
     guard label.hasPrefix("AXButton ") else { return false }
@@ -2531,6 +2559,15 @@ private func readBounds(_ read: (String) -> CFTypeRef?) -> CGRect? {
   public let bounds: CGRect, controls: [Control], captured: ContinuousClock.Instant
   public var dialog: CGRect?
   public var dialogOwner: AXUIElement?
+  // Readback only. This never makes controls behind a dialog actionable.
+  var searchListOwner: AXUIElement?
+  static func attachedSearchList(
+    _ list: CGRect, below field: CGRect, modal: Bool?, otherPanels: [CGRect] = []
+  ) -> Bool {
+    modal == false && !list.isEmpty && !field.isEmpty && !otherPanels.contains(where: field.intersects)
+      && abs(list.minX - field.minX) <= 2
+      && list.minY >= field.maxY && list.minY - field.maxY <= 4
+  }
   public var document: AXUIElement?
   public var documentTitle: Int?
   var pageAddress: PageAddress?

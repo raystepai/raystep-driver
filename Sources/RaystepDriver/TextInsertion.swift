@@ -423,7 +423,8 @@ extension Frame {
         || ControlLabel.protectedField(field.fieldName)) { throw Change() }
       if field.valueHash != value { throw changed(field) }
       if let target = requested[ref] {
-        guard frame.canReference(field), field.label.hashValue == target.label, field.formArea == target.area,
+        guard frame.canReference(field) || frame.searchListOwner == field.ref,
+          field.label.hashValue == target.label, field.formArea == target.area,
           !target.blank || (try? frame.verifiedBlank(field.fieldName))?.ref == ref
         else { throw Change() }
       }

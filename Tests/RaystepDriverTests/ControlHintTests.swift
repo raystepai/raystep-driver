@@ -4,6 +4,19 @@ import XCTest
 @_spi(Raystep) @testable import RaystepDriver
 
 final class ControlHintTests: XCTestCase {
+  func testSearchReadbackNeedsAnAttachedNonmodalList() {
+    let field = CGRect(x: 110, y: 120, width: 280, height: 36)
+    let list = CGRect(x: 110, y: 156, width: 320, height: 240)
+    XCTAssertTrue(Frame.attachedSearchList(list, below: field, modal: false))
+    let banner = CGRect(x: 0, y: 700, width: 950, height: 100)
+    XCTAssertTrue(Frame.attachedSearchList(list, below: field, modal: false, otherPanels: [banner]))
+    XCTAssertFalse(Frame.attachedSearchList(list, below: field, modal: false, otherPanels: [field]))
+    XCTAssertFalse(Frame.attachedSearchList(list, below: field, modal: true))
+    XCTAssertFalse(Frame.attachedSearchList(list, below: field, modal: nil))
+    XCTAssertFalse(Frame.attachedSearchList(list.offsetBy(dx: 0, dy: -15), below: field, modal: false))
+    XCTAssertFalse(Frame.attachedSearchList(list.offsetBy(dx: 300, dy: 0), below: field, modal: false))
+  }
+
   func testAControlListCanPreferDifferentLabelsInsideThePage() {
     let page = CGRect(x: 140, y: 180, width: 900, height: 600)
     let item = CGRect(x: 160, y: 280, width: 80, height: 36)

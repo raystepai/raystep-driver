@@ -1,5 +1,10 @@
 # Raystep Driver releases
 
+## 0.5.3 • 23 December 2026
+
+* Drive sends a named web search edit as one text event. Recheck focus and the exact value before releasing the key so a suggestion list can update without sending a release to a redirected editor.
+* Verify a search field when its own linked suggestions appear in an attached nonmodal dialog. Other page controls remain outside the dialog. Submission is still a separate action.
+
 ## 0.5.2 • 23 December 2026
 
 * Recognise repeated links to the same content when the address contains an item ID, pagination or source information. Keep the selected control and compare the entire destination, including the query.
