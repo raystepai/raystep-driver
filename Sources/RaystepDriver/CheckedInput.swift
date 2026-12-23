@@ -97,6 +97,11 @@ import AppKit
       guard t.browserCovered(in: fresh) else { throw ViewChanged() }
       scroll = ScrollProbe(step, in: fresh, covered: true)
     }
+    if step.checked != nil {
+      guard let before = control, let after = fresh.control(step), before.same(as: after),
+        try fresh.needsChange(step)
+      else { throw ViewChanged() }
+    }
     let newFill = try validate(fresh)
     // Typing already requires the exact native element, focus, value and
     // selection in Frame.recheck, including when an empty field widens.
@@ -327,7 +332,8 @@ import AppKit
       try checkTaskAccess()
       guard current(fresh), fresh.identity == after.identity,
         let same = after.controls.first(where: { CFEqual(box.ref, $0.ref) }),
-        box.label == same.label, box.rect == same.rect, let checked = same.checked, checked != was
+        box.label == same.label, box.rect == same.rect, let checked = same.checked,
+        checked != was, step.checked == nil || checked == step.checked
       else { throw Issue.checkboxUnconfirmed }
       let report = checked ? "Checkbox is checked." : "Checkbox is unchecked."
       observed(.view(after))

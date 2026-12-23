@@ -48,12 +48,14 @@ public struct Step: Codable, Equatable {
   public let op: Op
   public var x: Int?, y: Int?, x2: Int?, y2: Int?, element: Int?
   public var text: String?
+  /// A checkbox's requested final state. Nil preserves a literal press.
+  public var checked: Bool?
   public var reviewReason: String?
   public var button: String?, count: Int?, dx: Int?, dy: Int?, ink: Drawing?
   public var pages: Double?
   public init(
     op: Op, x: Int? = nil, y: Int? = nil, x2: Int? = nil, y2: Int? = nil,
-    element: Int? = nil, text: String? = nil, reviewReason: String? = nil,
+    element: Int? = nil, text: String? = nil, checked: Bool? = nil, reviewReason: String? = nil,
     button: String? = nil, count: Int? = nil, dx: Int? = nil, dy: Int? = nil,
     ink: Drawing? = nil, pages: Double? = nil
   ) {
@@ -64,6 +66,7 @@ public struct Step: Codable, Equatable {
     self.y2 = y2
     self.element = element
     self.text = text
+    self.checked = checked
     self.reviewReason = reviewReason
     self.button = button
     self.count = count
@@ -147,7 +150,8 @@ public struct Step: Codable, Equatable {
   public func validate() throws -> Self {
     let invalid = Issue("The proposed step was incomplete or outside the permitted range.")
     let value = text ?? ""
-    guard pages == nil || op == .scroll, value.count <= (op == .answer ? 4000 : 1000),
+    guard checked == nil || (op == .press && text == nil),
+      pages == nil || op == .scroll, value.count <= (op == .answer ? 4000 : 1000),
       !value.unicodeScalars.contains(where: {
         CharacterSet.controlCharacters.union(.newlines).contains($0)
           && !([Op.card, .answer].contains(op) && $0 == "\n")
@@ -232,7 +236,9 @@ public struct Step: Codable, Equatable {
     switch op {
     case .done: return text ?? ""
     case .menu: return "Choose " + (menuPath ?? []).joined(separator: " → ")
-    case .press, .focus: return "\(op.rawValue.capitalized) control #\(element ?? 0)"
+    case .press, .focus:
+      let verb = checked.map { $0 ? "Check" : "Uncheck" } ?? op.rawValue.capitalized
+      return "\(verb) control #\(element ?? 0)"
     case .task, .note, .say, .hold, .release:
       return "\(op.rawValue.capitalized) \(text ?? "") \(button ?? "")"
     case .scroll where pages != nil:

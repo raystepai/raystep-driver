@@ -17,7 +17,7 @@ final class ToggleTests: XCTestCase {
     XCTAssertNil(try done.nextToggle(for: request))
     let one = view([("AXCheckBox Captions", true), ("AXCheckBox Auto Play", true)])
     let choice = try XCTUnwrap(one.nextToggle(for: request))
-    XCTAssertEqual(choice.step, Step(op: .press, element: 2))
+    XCTAssertEqual(choice.step, Step(op: .press, element: 2, checked: false))
     XCTAssertTrue(choice.applies(to: one.view))
     XCTAssertFalse(choice.applies(to: done.view))
     let both = view([("AXCheckBox Captions", false), ("AXCheckBox Auto Play", true)])
@@ -36,6 +36,47 @@ final class ToggleTests: XCTestCase {
     }
     let request2 = try XCTUnwrap(ToggleRequest("Turn the captions off and turn on captions"))
     XCTAssertThrowsError(try view([("AXCheckBox Captions", true)]).nextToggle(for: request2))
+  }
+
+  func testDifferentRequestedResultsSurviveDecoding() throws {
+    let on = try Step.parse(#"{"op":"press","element":1,"checked":true}"#)
+    let off = try Step.parse(#"{"op":"press","element":1,"checked":false}"#)
+    XCTAssertNotEqual(on, off)
+    XCTAssertNotEqual(on, Step(op: .press, element: 1))
+    XCTAssertThrowsError(try Step.parse(#"{"op":"focus","element":1,"checked":true}"#))
+    XCTAssertThrowsError(try Step.parse(#"{"op":"click","x":2,"y":2,"checked":false}"#))
+    XCTAssertThrowsError(try Step.parse(#"{"op":"press","element":1,"checked":"off"}"#))
+  }
+
+  func testExplicitEnableDisableResolveTheSameEndState() throws {
+    let request = try XCTUnwrap(ToggleRequest("Enable Captions and disable auto play"))
+    let screen = view([("AXCheckBox Captions", true), ("AXCheckBox Auto Play", false)])
+    XCTAssertNil(try screen.nextToggle(for: request))
+    let ambiguous = view([("AXCheckBox Captions", false), ("AXButton Enable Captions", nil)])
+    XCTAssertThrowsError(try ambiguous.nextToggle(for: XCTUnwrap(ToggleRequest("Enable captions"))))
+    XCTAssertNil(ToggleRequest("Do not enable captions"))
+    XCTAssertNil(ToggleRequest("Disable captions if I join"))
+  }
+
+  func testSettingUsesTheObservedStateAndCannotReplayOnAnotherView() throws {
+    let initial = view([("AXCheckBox Captions", false)])
+    let after = view([("AXCheckBox Captions", true)])
+    let action = try XCTUnwrap(initial.setting(1, checked: true))
+    XCTAssertEqual(action.step, try Step.parse(#"{"op":"press","element":1,"checked":true}"#))
+    XCTAssertTrue(action.applies(to: initial.view))
+    XCTAssertFalse(action.applies(to: after.view))
+    XCTAssertNil(try after.setting(1, checked: true))
+    XCTAssertNil(try initial.setting(1, checked: false))
+    XCTAssertThrowsError(try initial.setting(0, checked: false))
+    for controls: [(String, Bool?)] in [
+      [("AXButton Captions", nil)], [("AXCheckBox Captions", nil)], [("AXCheckBox  ", false)],
+      [("AXCheckBox Captions", false), ("AXCheckBox CAPTIONS", true)],
+    ] {
+      XCTAssertThrowsError(try view(controls).setting(1, checked: true))
+    }
+    let pending = Observation(view: UUID(), mode: "Drive", controls: initial.controls,
+                              jpeg: nil, needsReview: true)
+    XCTAssertThrowsError(try pending.setting(1, checked: true))
   }
 
   func testNeverInferAStateFromAQuestionOrAnUnfinishedSequence() {

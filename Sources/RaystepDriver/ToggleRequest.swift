@@ -24,6 +24,9 @@ public struct ToggleRequest {
       } else if let m = phrase.wholeMatch(of: #/(?:turn|switch) (.+) (on|off)/#) {
         name = String(m.1)
         on = m.2 == "on"
+      } else if let m = phrase.wholeMatch(of: #/(enable|disable) (.+)/#) {
+        name = String(m.2)
+        on = m.1 == "enable"
       } else { return nil }
       guard !name.contains(#/[?,;]|\b(?:if|unless|or|not|on|off|except|until|without|instead)\b/#)
       else { return nil }
@@ -50,13 +53,30 @@ public struct ToggleRequest {
 }
 
 extension Observation {
+  fileprivate static let invalidSetting = Issue("Choose one named checkbox with a readable state.")
+
+  /// Bind a requested checkbox result to this observation. A nil action means
+  /// the requested value was observed, not permission to toggle again.
+  public func setting(_ element: Int, checked: Bool) throws -> DriverAction? {
+    guard !needsReview else { throw Issue("Review the previous input before continuing.") }
+    guard let item = controls.first(where: { $0.id == element }),
+      item.label.hasPrefix("AXCheckBox "), let state = item.checked
+    else { throw Self.invalidSetting }
+    let name = ControlLabel.normalized(item.label)
+    guard name.contains(" "),
+      !controls.contains(where: { $0.id != element && ControlLabel.normalized($0.label) == name })
+    else { throw Self.invalidSetting }
+    guard state != checked else { return nil }
+    return try DriverAction(toggle: element, checked: checked, on: view)
+  }
+
   /// Plan one change against this observation. Verify the result and observe
   /// again before continuing. Never retry a sent_unconfirmed input.
   public func nextToggle(for request: ToggleRequest) throws -> DriverAction? {
     guard !needsReview else { throw Issue("Review the previous input before continuing.") }
     let goals = try request.resolve(controls.map(\.label)) { controls[$0].checked }
     guard let next = goals.first(where: { controls[$0.index].checked != $0.on }) else { return nil }
-    return try DriverAction(toggle: controls[next.index].id, on: view)
+    return try setting(controls[next.index].id, checked: next.on)
   }
 }
 
@@ -102,7 +122,7 @@ extension Observation {
     try confirm(start)
     var frame = start
     for i in changes {
-      let step = try Step(op: .press, element: goals[i].index + 1).validate()
+      let step = try Step(op: .press, element: goals[i].index + 1, checked: goals[i].on).validate()
       let after = try await press(step, frame, i == changes.last)
       expected[i] = goals[i].on
       do {
@@ -118,5 +138,20 @@ extension Observation {
       original[i].fieldName + (goals[i].on ? " on" : " off")
     }
     return (changes.isEmpty ? "Settings already match. " : "Verified. ") + report.joined(separator: ", ")
+  }
+}
+
+@_spi(Raystep) extension Frame {
+  /// Resolve a proposed result against the live checkbox. Repeat this check on
+  /// the post-review frame before dispatch. A stale observation is never a no-op.
+  public func needsChange(_ step: Step) throws -> Bool {
+    guard let wanted = step.checked else { return true }
+    guard step.op == .press, let item = control(step), let state = item.checked,
+      !item.fieldName.isEmpty, group(item).count == 1
+    else { throw Observation.invalidSetting }
+    guard canReference(item),
+      let live = Control(item.ref), item.same(as: live)
+    else { throw ViewChanged() }
+    return state != wanted
   }
 }
